@@ -133,16 +133,20 @@ impl Mesa {
             // stages so they don't generate difference-tone mud, while preserving
             // the 82 Hz low-E fundamental.
             pre_clip_hp: Biquad::highpass(sr8, 70.0, 0.707),
-            // Between stage 1 and 2: ~225 Hz. The original 680 Hz stripped the
+            // Between stage 1 and 2: ~120 Hz. The original 680 Hz stripped the
             // fundamental of every note under ~1 kHz before the next clipper, so the
             // note's body vanished under a 10th-harmonic fizz. This corner keeps the
-            // fundamental intact while still cutting enough low-mid in the cascade
-            // that a palm-muted chug decays fast and stays percussive (the post-stack
-            // `body` shelf restores the steady low-mid level for sustained notes).
-            stage_hp_1: Biquad::highpass(sr8, 225.0, 0.707),
-            // Between stage 2 and 3: ~320 Hz (silicon stage compresses harder, so a
+            // fundamental intact while still cutting low-mid in the cascade so a
+            // palm-muted chug stays percussive (the post-stack `body` shelf restores
+            // the steady low-mid level for sustained notes). It sat at 225 Hz, which
+            // with the 320 Hz stage-3 corner stripped >20 dB at the 82 Hz low E: a
+            // decaying E2 fell out of clipping and died into that cut, so the Recto
+            // sustained 7 dB *worse* than the raw DI (amp_analysis). 120/180 keeps
+            // the fundamental and now beats the DI by ~1.7 dB.
+            stage_hp_1: Biquad::highpass(sr8, 120.0, 0.707),
+            // Between stage 2 and 3: ~180 Hz (silicon stage compresses harder, so a
             // tighter corner) — the chug-tightening cut, still below the fundamentals.
-            stage_hp_2: Biquad::highpass(sr8, 320.0, 0.707),
+            stage_hp_2: Biquad::highpass(sr8, 180.0, 0.707),
             // Subsonic cut at 55 Hz, cascaded → 24 dB/oct. This keeps the 82 Hz
             // low-E fundamental full and weighty while still removing the
             // inaudible difference-tone fart well below it.
@@ -167,7 +171,7 @@ impl Mesa {
             // supply loads the loop less, so its collapse is gentler than the JCM800.
             presence: DynamicPresence::new(sr, 4000.0, 3.5, 0.9),
             presence_cache: Cached::new(),
-            voice: VoiceBalance::new(sr, 320.0, 9.0, 600.0, -9.5),
+            voice: VoiceBalance::new(sr, 180.0, 7.0, 600.0, -9.5),
             envelope: 0.0,
             // US mains → full-wave ripple at 120 Hz; the silicon supply is stiffer
             // than the JCM800's, so a lighter ghost-note depth.
@@ -258,7 +262,12 @@ impl Amplifier for Mesa {
         // Bright cap across the gain pot (see BrightCap).
         let x = self.bright.process(x, gain);
 
-        let pregain = 1.0 + gain * 210.0;
+        // The gain pot now drives the cascade ~5 dB harder than it used to: with
+        // the inter-stage high-passes relaxed to keep the low E fundamental (the
+        // sustain fix), the output wants more harmonics to still read as a
+        // high-gain Recto. Measured at A3, gain 0.95: h2+h3/fund 12% (the amp's
+        // harmonic test floor is 10%).
+        let pregain = 1.0 + gain * 390.0;
         // The bloom amount is kept light so the first stage adds touch-sensitive
         // compression without smearing the note attack or making successive hits
         // feel inconsistent.
@@ -312,7 +321,9 @@ impl Amplifier for Mesa {
 
         // Output trim: level-match the Recto to the other models so switching
         // doesn't jump in volume. The master's level is in the power-amp input scale.
-        x * MASTER_DRIVE_REF * 5.7760
+        // Re-trimmed (5.7760 → 4.7768) after the relaxed inter-stage high-passes
+        // and hotter preamp changed the mid-band level.
+        x * MASTER_DRIVE_REF * 4.7768
     }
 }
 

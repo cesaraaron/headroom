@@ -3,455 +3,455 @@ phrase = "chugs"
 
 [[render]]
 preset = "acdc_back_in_black"
-lufs_i = -8.632525
-crest_db = 14.178486
-correlation = 0.76541954
-centroid_hz = 2995.4646
+lufs_i = -8.642405
+crest_db = 14.080329
+correlation = 0.76540583
+centroid_hz = 2995.119
 
 [[render.ltas]]
 hz = 70.0
-db = 15.714645
+db = 15.735222
 
 [[render.ltas]]
 hz = 88.19447
-db = -4.5028687
+db = -4.484207
 
 [[render.ltas]]
 hz = 111.11807
-db = -0.96990204
+db = -0.9436188
 
 [[render.ltas]]
 hz = 140.0
-db = 18.751717
+db = 18.759827
 
 [[render.ltas]]
 hz = 176.38895
-db = 4.580353
+db = 4.5673714
 
 [[render.ltas]]
 hz = 222.23615
-db = 18.712715
+db = 18.723316
 
 [[render.ltas]]
 hz = 280.0
-db = 3.3689575
+db = 3.3491974
 
 [[render.ltas]]
 hz = 352.7779
-db = -3.1179428
+db = -3.2117386
 
 [[render.ltas]]
 hz = 444.4723
-db = 7.7132034
+db = 7.6978645
 
 [[render.ltas]]
 hz = 560.0
-db = -4.475281
+db = -4.430397
 
 [[render.ltas]]
 hz = 705.5558
-db = 8.548119
+db = 8.584911
 
 [[render.ltas]]
 hz = 888.9446
-db = 3.3034515
+db = 3.2898445
 
 [[render.ltas]]
 hz = 1120.0
-db = -13.814415
+db = -13.965942
 
 [[render.ltas]]
 hz = 1411.1116
-db = -3.2809753
+db = -3.3105392
 
 [[render.ltas]]
 hz = 1777.8892
-db = 0.25076294
+db = 0.23155212
 
 [[render.ltas]]
 hz = 2240.0
-db = -4.058777
+db = -4.047714
 
 [[render.ltas]]
 hz = 2822.2231
-db = -0.36795807
+db = -0.33637238
 
 [[render.ltas]]
 hz = 3555.7783
-db = -9.759804
+db = -9.751373
 
 [[render.ltas]]
 hz = 4480.0
-db = 8.385464
+db = 8.400494
 
 [[render.ltas]]
 hz = 5644.4463
-db = -13.302628
+db = -13.258621
 
 [[render.ltas]]
 hz = 7111.5566
-db = -31.67881
+db = -31.599129
 
 [[render]]
 preset = "eagles_hotel_california_solo"
-lufs_i = -7.061653
-crest_db = 13.921912
-correlation = 0.75565165
-centroid_hz = 2610.772
+lufs_i = -7.326091
+crest_db = 13.961506
+correlation = 0.7550015
+centroid_hz = 2606.653
 
 [[render.ltas]]
 hz = 70.0
-db = 13.267025
+db = 13.209633
 
 [[render.ltas]]
 hz = 88.19447
-db = -4.4161606
+db = -4.3284836
 
 [[render.ltas]]
 hz = 111.11807
-db = -2.3406754
+db = -2.2510452
 
 [[render.ltas]]
 hz = 140.0
-db = 15.285049
+db = 15.165939
 
 [[render.ltas]]
 hz = 176.38895
-db = 0.30617142
+db = 0.2714386
 
 [[render.ltas]]
 hz = 222.23615
-db = 19.476719
+db = 19.449081
 
 [[render.ltas]]
 hz = 280.0
-db = 2.009407
+db = 2.2197342
 
 [[render.ltas]]
 hz = 352.7779
-db = -0.7741318
+db = -1.0996933
 
 [[render.ltas]]
 hz = 444.4723
-db = 7.8060837
+db = 7.8391304
 
 [[render.ltas]]
 hz = 560.0
-db = -5.29937
+db = -4.4670563
 
 [[render.ltas]]
 hz = 705.5558
-db = 10.358025
+db = 10.411839
 
 [[render.ltas]]
 hz = 888.9446
-db = 9.962482
+db = 10.225758
 
 [[render.ltas]]
 hz = 1120.0
-db = -5.313896
+db = -4.419739
 
 [[render.ltas]]
 hz = 1411.1116
-db = -2.188469
+db = -2.1834793
 
 [[render.ltas]]
 hz = 1777.8892
-db = 4.2024307
+db = 4.1043625
 
 [[render.ltas]]
 hz = 2240.0
-db = -4.796768
+db = -4.888237
 
 [[render.ltas]]
 hz = 2822.2231
-db = 2.9641685
+db = 3.2050476
 
 [[render.ltas]]
 hz = 3555.7783
-db = -12.025215
+db = -13.917679
 
 [[render.ltas]]
 hz = 4480.0
-db = 5.433548
+db = 5.148674
 
 [[render.ltas]]
 hz = 5644.4463
-db = -12.562965
+db = -12.586151
 
 [[render.ltas]]
 hz = 7111.5566
-db = -41.353424
+db = -41.109062
 
 [[render]]
 preset = "led_zeppelin_stairway_solo"
-lufs_i = -6.571439
-crest_db = 13.554583
-correlation = 0.8148332
-centroid_hz = 2724.2808
+lufs_i = -6.7985954
+crest_db = 13.704722
+correlation = 0.8146308
+centroid_hz = 2722.6326
 
 [[render.ltas]]
 hz = 70.0
-db = 8.535194
+db = 8.451
 
 [[render.ltas]]
 hz = 88.19447
-db = -12.5757065
+db = -12.867271
 
 [[render.ltas]]
 hz = 111.11807
-db = -8.765579
+db = -8.744469
 
 [[render.ltas]]
 hz = 140.0
-db = 13.785118
+db = 13.692226
 
 [[render.ltas]]
 hz = 176.38895
-db = -1.6503372
+db = -1.6800003
 
 [[render.ltas]]
 hz = 222.23615
-db = 17.347748
+db = 17.190071
 
 [[render.ltas]]
 hz = 280.0
-db = 3.5899162
+db = 3.671795
 
 [[render.ltas]]
 hz = 352.7779
-db = -3.9778976
+db = -4.2727585
 
 [[render.ltas]]
 hz = 444.4723
-db = 7.1414223
+db = 7.151222
 
 [[render.ltas]]
 hz = 560.0
-db = -3.114891
+db = -3.089058
 
 [[render.ltas]]
 hz = 705.5558
-db = 11.7050705
+db = 11.663601
 
 [[render.ltas]]
 hz = 888.9446
-db = 3.4140434
+db = 3.4043274
 
 [[render.ltas]]
 hz = 1120.0
-db = -10.723953
+db = -10.19368
 
 [[render.ltas]]
 hz = 1411.1116
-db = 1.6170044
+db = 1.5927505
 
 [[render.ltas]]
 hz = 1777.8892
-db = 11.746071
+db = 11.750916
 
 [[render.ltas]]
 hz = 2240.0
-db = 0.103881836
+db = 0.18756104
 
 [[render.ltas]]
 hz = 2822.2231
-db = 6.720169
+db = 7.021431
 
 [[render.ltas]]
 hz = 3555.7783
-db = -3.2408142
+db = -3.894516
 
 [[render.ltas]]
 hz = 4480.0
-db = 10.05262
+db = 9.996395
 
 [[render.ltas]]
 hz = 5644.4463
-db = -19.03418
+db = -18.640785
 
 [[render.ltas]]
 hz = 7111.5566
-db = -32.67482
+db = -32.390755
 
 [[render]]
 preset = "pink_floyd_comfortably_numb_solo_2"
-lufs_i = -6.691969
-crest_db = 15.489807
-correlation = 0.837946
-centroid_hz = 2955.0798
+lufs_i = -7.0561113
+crest_db = 15.752396
+correlation = 0.8381671
+centroid_hz = 2948.0344
 
 [[render.ltas]]
 hz = 70.0
-db = -6.267418
+db = -6.4135666
 
 [[render.ltas]]
 hz = 88.19447
-db = -3.1416702
+db = -3.3115158
 
 [[render.ltas]]
 hz = 111.11807
-db = -1.9374084
+db = -2.170601
 
 [[render.ltas]]
 hz = 140.0
-db = 7.866066
+db = 7.692562
 
 [[render.ltas]]
 hz = 176.38895
-db = 3.4164352
+db = 3.3858871
 
 [[render.ltas]]
 hz = 222.23615
-db = 10.945259
+db = 10.907555
 
 [[render.ltas]]
 hz = 280.0
-db = -0.491127
+db = -0.13724518
 
 [[render.ltas]]
 hz = 352.7779
-db = -4.843254
+db = -5.201042
 
 [[render.ltas]]
 hz = 444.4723
-db = -1.844368
+db = -1.8247375
 
 [[render.ltas]]
 hz = 560.0
-db = -3.6288757
+db = -3.243599
 
 [[render.ltas]]
 hz = 705.5558
-db = 5.881855
+db = 5.830639
 
 [[render.ltas]]
 hz = 888.9446
-db = 3.8248787
+db = 3.9688034
 
 [[render.ltas]]
 hz = 1120.0
-db = -5.3473663
+db = -6.049553
 
 [[render.ltas]]
 hz = 1411.1116
-db = 0.6886673
+db = 0.70368195
 
 [[render.ltas]]
 hz = 1777.8892
-db = 1.8639832
+db = 2.0321732
 
 [[render.ltas]]
 hz = 2240.0
-db = -1.6099243
+db = -1.3498764
 
 [[render.ltas]]
 hz = 2822.2231
-db = 3.212082
+db = 3.498642
 
 [[render.ltas]]
 hz = 3555.7783
-db = 2.460701
+db = 2.596901
 
 [[render.ltas]]
 hz = 4480.0
-db = 14.368885
+db = 14.324379
 
 [[render.ltas]]
 hz = 5644.4463
-db = -4.1073227
+db = -4.0997925
 
 [[render.ltas]]
 hz = 7111.5566
-db = -21.310028
+db = -21.139793
 
 [[render]]
 preset = "pink_floyd_time_solo"
-lufs_i = -6.0944166
-crest_db = 13.843335
-correlation = 0.86007434
-centroid_hz = 3452.9724
+lufs_i = -6.3749776
+crest_db = 14.02736
+correlation = 0.8603126
+centroid_hz = 3451.631
 
 [[render.ltas]]
 hz = 70.0
-db = 6.111004
+db = 6.0676346
 
 [[render.ltas]]
 hz = 88.19447
-db = 0.2106018
+db = 0.040740967
 
 [[render.ltas]]
 hz = 111.11807
-db = 2.8815727
+db = 2.6699562
 
 [[render.ltas]]
 hz = 140.0
-db = 10.923176
+db = 10.870644
 
 [[render.ltas]]
 hz = 176.38895
-db = 5.78994
+db = 5.6630707
 
 [[render.ltas]]
 hz = 222.23615
-db = 15.652874
+db = 15.6666565
 
 [[render.ltas]]
 hz = 280.0
-db = 3.3735962
+db = 3.4986725
 
 [[render.ltas]]
 hz = 352.7779
-db = -5.250263
+db = -4.7160606
 
 [[render.ltas]]
 hz = 444.4723
-db = 3.8293571
+db = 3.991787
 
 [[render.ltas]]
 hz = 560.0
-db = -6.24345
+db = -5.643963
 
 [[render.ltas]]
 hz = 705.5558
-db = 9.558514
+db = 9.361382
 
 [[render.ltas]]
 hz = 888.9446
-db = 0.85866547
+db = 1.0358276
 
 [[render.ltas]]
 hz = 1120.0
-db = -8.725216
+db = -8.978832
 
 [[render.ltas]]
 hz = 1411.1116
-db = -4.9345284
+db = -4.920948
 
 [[render.ltas]]
 hz = 1777.8892
-db = -0.42276764
+db = -0.4505005
 
 [[render.ltas]]
 hz = 2240.0
-db = -10.033176
+db = -10.161831
 
 [[render.ltas]]
 hz = 2822.2231
-db = 3.9914703
+db = 3.8016663
 
 [[render.ltas]]
 hz = 3555.7783
-db = -5.09293
+db = -5.3936577
 
 [[render.ltas]]
 hz = 4480.0
-db = 14.078514
+db = 14.052334
 
 [[render.ltas]]
 hz = 5644.4463
-db = -8.882587
+db = -8.978519
 
 [[render.ltas]]
 hz = 7111.5566
-db = -27.674458
+db = -27.47588

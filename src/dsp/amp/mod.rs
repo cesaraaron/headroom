@@ -1814,6 +1814,49 @@ mod tests {
         }
     }
 
+    /// On a plucked low E2 (82.41 Hz), every driven amp model (including Mesa)
+    /// must sustain at least as well as the dry DI at 300 ms — compression adds
+    /// sustain rather than acting as an expander. The Recto used to collapse
+    /// 1.7 dB faster than the DI because its 225/320 Hz inter-stage high-passes
+    /// stripped the fundamental as soon as the first stage stopped clipping.
+    #[test]
+    fn mesa_e2_pluck_sustains_at_least_as_long_as_dry_di() {
+        let mut amp = Mesa::new(SR);
+        amp.set_load(CabModel::Mesa.speaker_load());
+        let knobs = standard_knobs(AmpModel::Mesa, 0.65, 0.50, 0.45, 0.65, 0.50, 0.50);
+        // Settle the sag/bias state.
+        for _ in 0..(SR as usize / 4) {
+            amp.process(0.0, &knobs);
+        }
+        let n = (SR * 0.5) as usize;
+        let mut di = vec![0.0f32; n];
+        let mut out = vec![0.0f32; n];
+        for i in 0..n {
+            let t = i as f32 / SR;
+            // Pluck with decaying upper harmonics, matching amp_analysis.
+            let attack = (t / 0.003).min(1.0);
+            let mut s = 0.0f32;
+            for k in 1..=6 {
+                let tau = 0.18 / (k as f32).powf(0.85);
+                s += (1.0 / k as f32) * (-t / tau).exp() * (2.0 * PI * 82.41 * k as f32 * t).sin();
+            }
+            let x = 0.25 * attack * s;
+            di[i] = x;
+            out[i] = amp.process(x, &knobs);
+        }
+        let win = (SR * 0.020) as usize;
+        let i_20ms = (SR * 0.020) as usize;
+        let i_300ms = (SR * 0.300) as usize;
+        let di_drop_db =
+            20.0 * (rms(&di[i_300ms..i_300ms + win]) / rms(&di[i_20ms..i_20ms + win])).log10();
+        let out_drop_db =
+            20.0 * (rms(&out[i_300ms..i_300ms + win]) / rms(&out[i_20ms..i_20ms + win])).log10();
+        assert!(
+            out_drop_db >= di_drop_db,
+            "Mesa E2 sustain collapsed faster than dry DI: {out_drop_db:.2} dB vs DI {di_drop_db:.2} dB"
+        );
+    }
+
     /// Every amp model must be **time-aligned**, so switching models on stage
     /// does not jump the signal in time.
     ///

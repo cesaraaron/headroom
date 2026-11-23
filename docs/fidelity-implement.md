@@ -2708,3 +2708,58 @@ The finding is preserved here:
   225 Hz/30720 is never integer-cycle at that offset.
 - Audible ghosting would need a power-drive re-voice or ear-set depths ~10×
   higher. Do not "fix" this by tuning the ripple depth.
+
+## 2026-11-22 output chain & sustain remediation
+
+Follows the output-chain audit in
+`docs/superpowers/specs/2026-11-22-output-sustain-audit-design.md`. Five changes,
+each pinned by a test named in the remediation plan
+(`docs/superpowers/plans/2026-11-22-output-sustain-remediation.md`):
+
+- **Limiter (F-class follow-up).** A 15 ms peak-hold window sits in front of the
+  40 ms envelope release, so a sustained low note (82–73 Hz, 12.1–13.6 ms period)
+  keeps the envelope flat across whole cycles instead of sawtoothing at f0
+  (−2.6 dB droop per cycle was reaching the 4× corner clamp). The hold refreshes
+  on a peak within 0.1% of the held one, because the sampled maximum of a
+  non-integer-period note reads a hair under the converged peak and an exact
+  compare let the hold expire on a steady note. Gain is now applied *inside* the
+  corner's 4× closure, recovering the interpolator's ~5.5-sample lag of lookahead
+  and keeping fast attack steps out of the 12-tap FIR. A stall-detected snap
+  (release step under one f32 ulp) lets the gain settle at exactly 1.0 so an open
+  limiter reports 0.0 dB. Measured: no clamp hits and <0.005 gain ripple across a
+  cycle on an asymmetric +1.8/−0.9 low E.
+- **Truthful `LIM`/`GR` metering.** The chain and take-bus master limiters were
+  never read; only the final mix limiter was, so a solo guitar in continuous
+  chain gain reduction showed `0.0 dB`. `DspChain::take_gr_db()` plus
+  `combined_gr_db(chain, take, mix) = min(chain, take) + mix` now reports it.
+- **Non-ducking mix headroom.** `MIX_HEADROOM` is −5 dB (was −4 dB): a
+  full-scale guitar (0.891) plus a −6 dBFS true-peak backing (0.5012) sums to
+  0.783, 0.86 dB below the mix limiter's 0.864 knee, so the limiter applies
+  **0.0 dB** GR and a backing's kick cannot duck the guitar (or vice versa).
+  Imports are normalized to −6 dBFS **true** peak with a 4× oversampler, because
+  mastered material carries +1–2 dB of inter-sample overshoot that sample-peak
+  normalization left in the mix. The inter-stream ring push is now frame-atomic:
+  a full ring drops the whole stereo frame instead of half of one.
+- **Recorded take alignment.** A captured take is stamped with the audio
+  thread's `start_frame` before it is installed, so it plays where it was
+  recorded instead of at 0:00 (or silent, if recorded inside a loop region).
+- **Sustain.** `NoiseGate` gains 6 dB of opening/closing hysteresis and a 25 ms
+  detector release (the old 10 ms release drooped ~5 dB between low-E
+  half-cycles and chattered at 2·f0). `Mesa`'s inter-stage high-passes move from
+  225/320 Hz to 120/180 Hz, the body shelf follows to 180 Hz, the preamp runs
+  ~5 dB hotter (gain-pot taper `210 → 390`) to keep the Recto's harmonic content,
+  and the output trim is re-matched (5.7760 → 4.7768). Measured on a plucked E2:
+  the model's 300 ms decay is now 1.7 dB *slower* than the dry DI (it was 7.2 dB
+  faster), while the A3 harmonic ratio at gain 0.95 is 12% (test floor 10%).
+  `amps_are_loudness_matched` holds at 0.0650.
+
+`docs/fidelity/baseline-synth-48k.toml` was re-blessed; all five presets move by
+0.2–0.4 LU (the limiter no longer rides its clamp on transients). The bundled
+presets do not use the Mesa, so no preset voicing changed.
+
+**Deviation from the plan:** the plan proposed Mesa corners of 160/240 Hz and no
+preamp-gain change. Measured, that combination still sustained 3.6 dB *worse*
+than the DI (failing the plan's own acceptance test) and dropped the A3 harmonic
+ratio to 5% (failing `distortion_is_harmonic_not_aliased_hash`), because
+preserving the fundamental through the cascade necessarily lowers the
+harmonics-to-fundamental ratio. The values above are the measured fix.

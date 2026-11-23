@@ -29,6 +29,9 @@ pub struct NoiseGate {
     last_release: f32,
     /// Cached `db_to_lin((threshold - 1.0) * 80.0)`.
     threshold_lin: f32,
+    /// Whether the gate is currently in the open state (with the 6 dB lower
+    /// close threshold), so a note decaying through the band stays open.
+    is_open: bool,
 }
 
 /// Release knob travel → hold time. The 10 ms floor keeps a low setting from
@@ -52,6 +55,11 @@ fn smoother(ms: f32, sr: f32) -> f32 {
     (-1.0 / (ms * 0.001 * sr)).exp()
 }
 
+/// Close threshold relative to the open threshold, once the gate is open:
+/// 0.5 is −6 dB. Without it, the detector's 2·f0 ripple on a low E made the
+/// gate chatter and close ~6 dB early on a decaying note.
+const HYSTERESIS_RATIO: f32 = 0.5;
+
 impl NoiseGate {
     pub fn new(sr: f32) -> Self {
         Self {
@@ -61,19 +69,22 @@ impl NoiseGate {
             hold_left: 0.0,
             sr,
             // Detector: ~1 ms attack so a pick transient is caught immediately,
-            // and a *fast* ~10 ms release so the level estimate tracks the note
-            // rather than ringing on. The gate's response time is then set by
-            // the HOLD below, which the RELEASE knob drives — with a slow
-            // detector release the hold is dead, because the envelope takes
-            // hundreds of ms to fall and the hold timer is already expired
+            // and a *fast* release so the level estimate tracks the note rather
+            // than ringing on. 25 ms is slow enough to hold across the 6.07 ms
+            // half-period of an 82.4 Hz low E (a 10 ms release drooped ~5 dB and
+            // rippled at 2·f0) and still fast enough that the gate's response is
+            // set by the HOLD below, which the RELEASE knob drives — with a much
+            // slower detector release the hold is dead, because the envelope
+            // takes hundreds of ms to fall and the hold timer is already expired
             // before the gate is even allowed to start closing.
             attack_coeff: smoother(1.0, sr),
-            release_coeff: smoother(10.0, sr),
+            release_coeff: smoother(25.0, sr),
             open_coeff: smoother(OPEN_MS, sr),
             close_coeff: smoother(CLOSE_MIN_MS, sr),
             last_threshold: -1.0,
             last_release: -1.0,
             threshold_lin: 1.0,
+            is_open: false,
         }
     }
 
@@ -106,7 +117,16 @@ impl NoiseGate {
         // and the gate is open. Below it, the timer counts down; the gate only
         // starts closing once it expires.
         let max_hold = (HOLD_MIN_MS + release.clamp(0.0, 1.0) * HOLD_RANGE_MS) * 0.001 * self.sr;
-        let open = self.envelope >= threshold_lin;
+        // Hysteresis: opening needs the threshold, closing needs 6 dB less, so
+        // the detector's ripple near the threshold cannot chatter the gate and a
+        // decaying note rides its tail all the way down instead of being cut at
+        // the open threshold.
+        let open = if self.is_open {
+            self.envelope >= threshold_lin * HYSTERESIS_RATIO
+        } else {
+            self.envelope >= threshold_lin
+        };
+        self.is_open = open;
         if open {
             // `hold_left` counts samples, so convert the knob's milliseconds.
             self.hold_left = max_hold;
@@ -326,6 +346,47 @@ mod tests {
         assert!(
             gated_rms < pass_rms * 0.1,
             "stale threshold: gated {gated_rms:.4} vs pass {pass_rms:.4}"
+        );
+    }
+
+    /// Once a picked note opens the gate, 6 dB of hysteresis keeps it open
+    /// while the note decays between `threshold_lin` and `0.5 * threshold_lin`,
+    /// whereas a signal that never crossed the open threshold stays closed.
+    /// A gate on the low E must not chatter on the detector's 2·f0 ripple.
+    #[test]
+    fn hysteresis_keeps_decaying_sustain_open_6db_below_open_threshold() {
+        let threshold = 0.5f32; // -40 dB => threshold_lin = 0.01
+        let thresh_lin = db_to_lin((threshold - 1.0) * 80.0);
+        // Signal at 0.75 * thresh_lin (-2.5 dB below open threshold, above -6 dB close threshold).
+        let sustain_amp = thresh_lin * 0.75;
+
+        // 1. From silence, a signal at `sustain_amp` must NOT open the gate.
+        let mut from_closed = NoiseGate::new(SR);
+        for n in 0..(SR as usize / 2) {
+            let x = (2.0 * PI * 82.41 * n as f32 / SR).sin() * sustain_amp;
+            from_closed.process(x, threshold, 0.0);
+        }
+        assert!(
+            from_closed.gain < 0.05,
+            "gate opened below threshold from silence: gain {}",
+            from_closed.gain
+        );
+
+        // 2. After a picked note opens the gate, decaying to `sustain_amp` on low E
+        //    must keep the gate fully open long past the hold time.
+        let mut from_open = NoiseGate::new(SR);
+        for n in 0..(SR as usize / 10) {
+            let x = (2.0 * PI * 82.41 * n as f32 / SR).sin() * (thresh_lin * 4.0);
+            from_open.process(x, threshold, 0.0);
+        }
+        for n in 0..(SR as usize / 2) {
+            let x = (2.0 * PI * 82.41 * n as f32 / SR).sin() * sustain_amp;
+            from_open.process(x, threshold, 0.0);
+        }
+        assert!(
+            from_open.gain > 0.95,
+            "gate choked decaying low-E sustain inside hysteresis band: gain {}",
+            from_open.gain
         );
     }
 }
