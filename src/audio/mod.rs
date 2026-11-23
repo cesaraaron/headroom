@@ -1930,8 +1930,9 @@ mod tests {
     #[test]
     fn a_metronome_click_does_not_engage_the_mix_limiter() {
         const GUITAR: f32 = MIX_CEILING;
-        const BACKING: f32 = 0.5;
-        let monitor = BACKING + crate::dsp::metronome::CLICK_GAIN;
+        // The import target itself (−6 dBFS), not a rounded 0.5.
+        let backing = crate::dsp::effects::db_to_lin(-6.0);
+        let monitor = backing + crate::dsp::metronome::CLICK_GAIN;
         let mut lim = stage();
         // Settle as in the case above (detector start-up + gain release).
         for _ in 0..(lim.latency() + 19_200) {
