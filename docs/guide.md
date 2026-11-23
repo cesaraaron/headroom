@@ -103,12 +103,13 @@ track, the metronome, or the looper, which is what makes it useful for balancing
 the guitar against a backing track. The top of its range reaches the chain's
 output ceiling, so turning it up past the point where the signal is already loud
 engages the limiter — just as winding up a real power amp does. At the output the
-guitar and backing are each given 4 dB of internal headroom and summed through one
+guitar and backing are each given 5 dB of internal headroom and summed through one
 safety limiter, so the backing is never ducked under your playing and the
-guitar/backing balance is preserved; the limiter only catches a stacked take or a
-hot backing. That costs about 4 dB of output level — turn up your interface or
-headphones to compensate. Imports are normalized to −6 dBFS peak, and you balance
-the two with the track gain and the MASTER.
+guitar/backing balance is preserved; the limiter stays fully open on ordinary
+playing and only catches a stacked take or a hot backing. That costs about 5 dB of
+output level — turn up your interface or headphones to compensate. Imports are
+normalized to −6 dBFS true peak, and you balance the two with the track gain and
+the MASTER.
 
 The **OUT** meter shows the output level, the held true-peak tick, and the
 limiter's gain reduction in dB beside the `LIM` badge, so you can see exactly how

@@ -108,11 +108,13 @@ const MIX_CEILING: f32 = crate::dsp::limiter::CEILING;
 
 /// Headroom the internal mix runs at before the output limiter. Both the
 /// program and monitor buses are scaled by this, so the limiter sees a mix
-/// that already has room to breathe and rarely has to move. Loudness is made
+/// that already has room to breathe and never has to move. Loudness is made
 /// up after the converter (interface/headphone volume), not by pushing the
-/// limiter. −4 dB keeps a full-scale guitar (0.891) plus a −6 dBFS import
-/// (0.5) at 0.878, right at the limiter's 0.864 knee.
-const MIX_HEADROOM: f32 = 0.630_957_3; // −4 dB
+/// limiter. −5 dB puts a full-scale guitar (0.891) plus a −6 dBFS true-peak
+/// import (0.5012) at 0.783, with 0.86 dB of clean margin below the limiter's
+/// 0.864 knee: zero gain reduction, so a backing track's kick cannot duck the
+/// guitar and a pick attack cannot duck the backing.
+const MIX_HEADROOM: f32 = 0.562_341_3; // −5 dB
 
 /// Split `frames` interleaved frames into half-open `(start, end)` ranges of at
 /// most `max` frames each, in order. An oversized device callback is processed
@@ -808,14 +810,15 @@ fn follow_stereo(env: f32, l: f32, r: f32, attack: f32, release: f32) -> f32 {
 /// whole mix through one stereo-linked lookahead limiter.
 ///
 /// Both buses get the same [`MIX_HEADROOM`] trim before the sum. That is the
-/// headroom the old monitor duck was trying to buy: at −4 dB a full-scale
-/// guitar plus a −6 dBFS backing lands just over the limiter knee (0.878 vs
-/// 0.864), engaging only a fraction of a dB. The backing is never pulled down
-/// under the guitar because one gain is applied to both buses. The limiter is the only thing that touches the mix after the sum,
-/// and it applies one gain to both buses, so the guitar/backing balance is
-/// preserved.
+/// headroom the old monitor duck was trying to buy: at −5 dB a full-scale
+/// guitar plus a −6 dBFS true-peak backing lands at 0.783, 0.86 dB under the
+/// limiter knee, so the limiter applies zero gain reduction and neither bus
+/// modulates the other. The backing is never pulled down under the guitar
+/// because one gain is applied to both buses. The limiter is the only thing
+/// that touches the mix after the sum, and it applies one gain to both buses,
+/// so the guitar/backing balance is preserved.
 ///
-/// The trim costs 4 dB of output level; raise the interface/headphone volume to
+/// The trim costs 5 dB of output level; raise the interface/headphone volume to
 /// make it up. It is deliberately *before* the limiter: turning the mix up only
 /// spends the headroom the trim bought.
 #[inline]
@@ -1364,18 +1367,22 @@ impl InputState {
             let out_mono = 0.5 * (out_left + out_right);
 
             // Fan the stereo pair out to the device channels: L→0, R→1, any extra
-            // channels get the mono sum; a mono device gets the sum.
-            for ch in 0..self.out_channels {
-                let s = if self.out_channels == 1 {
-                    out_mono
-                } else {
-                    match ch {
-                        0 => out_left,
-                        1 => out_right,
-                        _ => out_mono,
-                    }
-                };
-                let _ = self.producer.push(s);
+            // channels get the mono sum; a mono device gets the sum. A full ring
+            // drops the whole frame: pushing channel 0 and failing on channel 1
+            // would swap L/R for every sample that follows.
+            if self.producer.slots() >= self.out_channels {
+                for ch in 0..self.out_channels {
+                    let s = if self.out_channels == 1 {
+                        out_mono
+                    } else {
+                        match ch {
+                            0 => out_left,
+                            1 => out_right,
+                            _ => out_mono,
+                        }
+                    };
+                    let _ = self.producer.push(s);
+                }
             }
         }
     }
@@ -1860,9 +1867,9 @@ mod tests {
         }
     }
 
-    /// A hot guitar plus a full-level backing is not aggressively ducked: the
-    /// mix trim leaves only a fraction of a dB for the limiter to take, instead
-    /// of pulling the backing down by the guitar's whole peak.
+    /// A hot guitar plus a full-level backing is not ducked at all: the mix trim
+    /// leaves the sum strictly below the limiter knee, so it applies zero gain
+    /// reduction and neither bus modulates the other.
     #[test]
     fn a_hot_backing_is_not_ducked_under_the_guitar() {
         // The program limiter's steady output at the ceiling, plus a backing at
@@ -1870,8 +1877,17 @@ mod tests {
         const GUITAR: f32 = MIX_CEILING;
         const BACKING: f32 = 0.5;
         let mut lim = stage();
+        // Settle past the lookahead and past the 4× detector FIR's start-up ring
+        // on the 0→full step at sample 0 (that onset asks for ~0.01 dB for a few
+        // ms; it is limiter start-up, not guitar/backing intermodulation), then
+        // let the 25 ms gain release finish recovering before measuring. The
+        // take resets the GR latch, so the assertion covers the steady state.
+        for _ in 0..(lim.latency() + 19_200) {
+            output_stage(GUITAR, GUITAR, 0.0, 0.0, BACKING, BACKING, &mut lim);
+        }
+        let _ = lim.take_gr_db();
         let mut worst = 0.0f32;
-        for _ in 0..(lim.latency() + 4_800) {
+        for _ in 0..4_800 {
             let (l, _) = output_stage(GUITAR, GUITAR, 0.0, 0.0, BACKING, BACKING, &mut lim);
             worst = worst.max(l.abs());
         }
@@ -1880,9 +1896,9 @@ mod tests {
             worst <= MIX_CEILING + 1e-3,
             "the mix limiter let {worst} through (ceiling {MIX_CEILING})"
         );
-        assert!(
-            gr > -1.0,
-            "the mix limiter crushed the backing: {gr:.2} dB of gain reduction"
+        assert_eq!(
+            gr, 0.0,
+            "full-scale guitar + -6 dBFS backing must sit below the mix limiter knee (got {gr:.3} dB GR)"
         );
     }
 
@@ -1967,6 +1983,7 @@ mod tests {
         assert_eq!(tp.peak(), 0.0, "silent peak is not zero");
     }
 
+    #[test]
     #[test]
     fn combined_gr_reports_program_limiting_even_when_mix_limiter_is_open() {
         let mut chain =

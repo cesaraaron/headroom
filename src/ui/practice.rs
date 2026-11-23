@@ -531,15 +531,28 @@ impl PracticeUi {
 
     /// Bring an imported backing track to a known monitor peak so its default
     /// gain is musical instead of "whatever the file was mastered to". The
-    /// gain is clamped to a sane ±12 dB range so a near-silent file is not
-    /// amplified into its noise floor. Imports only — raw takes keep their
-    /// recorded level.
+    /// peak measured is the 4× **true** peak, not the base-rate sample peak:
+    /// mastered material routinely carries +1–2 dB of inter-sample overshoot,
+    /// and normalising those to −6 dBFS by sample peak left the true peak over
+    /// the mix limiter's knee (ducking the guitar on every beat). The gain is
+    /// clamped to a sane ±12 dB range so a near-silent file is not amplified
+    /// into its noise floor. Imports only — raw takes keep their recorded level.
     fn normalize_import(track: &mut PlayerTrack) {
-        let peak = track
-            .l
-            .iter()
-            .chain(track.r.iter())
-            .fold(0.0f32, |m, &x| m.max(x.abs()));
+        let mut os_l = crate::dsp::oversample::Oversampler4::new(48_000.0);
+        let mut os_r = crate::dsp::oversample::Oversampler4::new(48_000.0);
+        let mut peak = 0.0f32;
+        for &x in &track.l {
+            peak = peak.max(x.abs());
+            for &u in &os_l.upsample(x) {
+                peak = peak.max(u.abs());
+            }
+        }
+        for &x in &track.r {
+            peak = peak.max(x.abs());
+            for &u in &os_r.upsample(x) {
+                peak = peak.max(u.abs());
+            }
+        }
         if peak <= 1e-6 {
             return;
         }
@@ -3353,6 +3366,40 @@ mod tests {
         };
         PracticeUi::normalize_import(&mut silent);
         assert!(silent.l.iter().all(|&x| x == 0.0));
+    }
+
+    /// A mastered backing track carries inter-sample true peaks above its
+    /// sample peak; normalising by the sample peak leaves those overs to eat
+    /// mix headroom. The 4× true peak must land on the target instead.
+    #[test]
+    fn normalize_import_bounds_intersample_true_peak() {
+        let sr = 48_000.0;
+        let samples: Vec<f32> = (0..2_000)
+            .map(|i| {
+                (2.0 * std::f32::consts::PI * 12_000.0 * i as f32 / sr
+                    + std::f32::consts::FRAC_PI_4)
+                    .sin()
+                    * 0.9
+            })
+            .collect();
+        let mut track = PlayerTrack {
+            l: samples.clone(),
+            r: samples,
+            start: 0,
+        };
+        PracticeUi::normalize_import(&mut track);
+        let target = crate::dsp::effects::db_to_lin(IMPORT_PEAK_DBFS);
+        let mut os = crate::dsp::oversample::Oversampler4::new(sr);
+        let mut true_peak = 0.0f32;
+        for &x in &track.l {
+            for &u in &os.upsample(x) {
+                true_peak = true_peak.max(u.abs());
+            }
+        }
+        assert!(
+            true_peak <= target + 1e-3,
+            "import true peak {true_peak:.4} exceeded target {target:.4} (-6 dBFS)"
+        );
     }
 
     fn scratch_dir(tag: &str) -> PathBuf {

@@ -258,7 +258,14 @@ impl Limiter {
         } else {
             self.release
         };
+        let before = self.gain;
         self.gain += (target - self.gain) * coeff;
+        if self.gain == before && target != before {
+            // The release step was smaller than an f32 ulp, so the smoother
+            // would stall just shy of the target (an opened limiter stuck at
+            // −0.0003 dB and a `LIM` badge that never clears). Snap it.
+            self.gain = target;
+        }
         if self.gain < self.min_gain {
             self.min_gain = self.gain;
         }
