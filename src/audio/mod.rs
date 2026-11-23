@@ -853,6 +853,30 @@ fn combined_gr_db(chain_gr: f32, take_gr: f32, mix_gr: f32) -> f32 {
     chain_gr.min(take_gr) + mix_gr
 }
 
+/// Read every limiter's gain reduction, combine it, publish it to the UI, and
+/// return it.
+///
+/// It takes the limiters rather than pre-read numbers so a caller cannot
+/// silently drop a tap: the chain limiter and the take-bus limiter are in series
+/// per bus and the mix limiter sits after the sum. Reading only the mix limiter
+/// was the original bug (a solo guitar showed `0.0 dB` while the chain limiter
+/// was working). Each `take_gr_db` resets its latch, so this is once per
+/// callback.
+#[inline]
+fn publish_gr_db(
+    levels: &crate::dsp::Levels,
+    chain: &mut crate::dsp::DspChain,
+    take: Option<&mut crate::dsp::DspChain>,
+    mix: &mut Limiter,
+) -> f32 {
+    let chain_gr = chain.take_gr_db();
+    let take_gr = take.map_or(0.0, |t| t.take_gr_db());
+    let mix_gr = mix.take_gr_db();
+    let total = combined_gr_db(chain_gr, take_gr, mix_gr);
+    levels.gr_db.store(total, Relaxed);
+    total
+}
+
 /// True-peak hold for the OUT meter: 4× upsample-only measurement over the
 /// final summed output (before the converter clamp), block max into a
 /// slow-decay hold. The old code held the *sample* peak here, which is
@@ -1138,15 +1162,12 @@ impl InputState {
         // mix limiter sees them, so all three are combined: reading only the
         // mix limiter reported 0.0 dB on a solo guitar in continuous gain
         // reduction.
-        let chain_gr = self.chain.take_gr_db();
-        let take_gr = if self.take_bus_idle {
-            0.0
+        let take = if self.take_bus_idle {
+            None
         } else {
-            self.take_chain.take_gr_db()
+            Some(&mut self.take_chain)
         };
-        let mix_gr = self.mix_limiter.take_gr_db();
-        let total_gr = combined_gr_db(chain_gr, take_gr, mix_gr);
-        self.levels.gr_db.store(total_gr, Relaxed);
+        let total_gr = publish_gr_db(&self.levels, &mut self.chain, take, &mut self.mix_limiter);
         // Fade rather than latch, so the indicator releases on its own.
         if total_gr < 0.0 {
             self.limit_indicator = 1.0;
@@ -2016,22 +2037,29 @@ mod tests {
 
     #[test]
     fn combined_gr_reports_program_limiting_even_when_mix_limiter_is_open() {
+        // Drive the real chain limiter, then publish through the same function
+        // `on_input` uses: the readout must carry the program limiter's GR even
+        // though the mix limiter is wide open, and must reset its latch.
+        let levels = crate::dsp::Levels::new();
         let mut chain =
             crate::dsp::DspChain::new(SR, std::sync::Arc::new(crate::dsp::Params::new()));
         for i in 0..4_800 {
             let x = (2.0 * std::f32::consts::PI * 110.0 * i as f32 / SR).sin() * 0.8;
             let _ = chain.process(x);
         }
-        let chain_gr = chain.take_gr_db();
+        let mut mix = Limiter::output_stage_at(SR, MIX_CEILING);
+        let total = super::publish_gr_db(&levels, &mut chain, None, &mut mix);
         assert!(
-            chain_gr < -0.5,
-            "hot guitar did not engage chain master_limiter: {chain_gr}"
+            total < -0.5,
+            "program limiting was hidden: published {total}"
         );
-        let total = super::combined_gr_db(chain_gr, 0.0, 0.0);
-        assert!(
-            (total - chain_gr).abs() < 1e-6,
-            "combined_gr_db hid program limiting: {total} vs {chain_gr}"
+        assert_eq!(
+            levels.gr_db.load(super::Relaxed),
+            total,
+            "publish_gr_db did not store the readout"
         );
+        let idle = super::publish_gr_db(&levels, &mut chain, None, &mut mix);
+        assert_eq!(idle, 0.0, "the GR latch must reset after a read");
         let stacked = super::combined_gr_db(-2.0, -3.5, -1.0);
         assert!(
             (stacked - -4.5).abs() < 1e-6,
