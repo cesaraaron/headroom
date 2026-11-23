@@ -432,7 +432,13 @@ impl PracticeUi {
         let (tx, rx) = std::sync::mpsc::channel();
         let decode_path = path.clone();
         std::thread::spawn(move || {
-            let result = decode_track(&decode_path, sr).map_err(|e| e.to_string());
+            // Imports are true-peak-normalised here, on the worker: that scan is
+            // a 4× oversampled pass over every sample, which has no business
+            // running in the TUI tick (a 4-minute stereo import would stall the
+            // UI for a second).
+            let result = decode_track(&decode_path, sr)
+                .map(|decoded| prepare_decoded(kind, decoded))
+                .map_err(|e| e.to_string());
             let _ = tx.send(result);
         });
         let generation = self.generation();
@@ -529,46 +535,6 @@ impl PracticeUi {
         touched
     }
 
-    /// Bring an imported backing track to a known monitor peak so its default
-    /// gain is musical instead of "whatever the file was mastered to". The
-    /// peak measured is the 4× **true** peak, not the base-rate sample peak:
-    /// mastered material routinely carries +1–2 dB of inter-sample overshoot,
-    /// and normalising those to −6 dBFS by sample peak left the true peak over
-    /// the mix limiter's knee (ducking the guitar on every beat). The gain is
-    /// clamped to a sane ±12 dB range so a near-silent file is not amplified
-    /// into its noise floor. Imports only — raw takes keep their recorded level.
-    fn normalize_import(track: &mut PlayerTrack) {
-        let mut os_l = crate::dsp::oversample::Oversampler4::new(48_000.0);
-        let mut os_r = crate::dsp::oversample::Oversampler4::new(48_000.0);
-        let mut peak = 0.0f32;
-        for &x in &track.l {
-            peak = peak.max(x.abs());
-            for &u in &os_l.upsample(x) {
-                peak = peak.max(u.abs());
-            }
-        }
-        for &x in &track.r {
-            peak = peak.max(x.abs());
-            for &u in &os_r.upsample(x) {
-                peak = peak.max(u.abs());
-            }
-        }
-        if peak <= 1e-6 {
-            return;
-        }
-        let target = crate::dsp::effects::db_to_lin(IMPORT_PEAK_DBFS);
-        let gain = (target / peak).clamp(0.25, 4.0);
-        if (gain - 1.0).abs() < 1e-6 {
-            return;
-        }
-        for x in &mut track.l {
-            *x *= gain;
-        }
-        for x in &mut track.r {
-            *x *= gain;
-        }
-    }
-
     fn finish_decode(
         &mut self,
         engine: &mut AudioEngine,
@@ -587,10 +553,6 @@ impl PracticeUi {
         let length_ticks = self.session.frames_to_ticks(frames, self.sample_rate);
         let mut player_track = decoded.track;
         player_track.start = start_frames;
-        // Backing imports get a known monitor level; takes keep their capture.
-        if pending.kind == TrackKind::Import {
-            Self::normalize_import(&mut player_track);
-        }
         let pk = peaks(&player_track, peak_buckets(frames, self.sample_rate));
 
         let asset = AssetRef {
@@ -670,8 +632,8 @@ impl PracticeUi {
         // The writer cannot see the audio thread's ring-full flag; read the
         // shared latch (reset by `arm`).
         let overflowed = capture.overflowed.load(Relaxed);
-        // The audio thread records the exact project frame of the first captured
-        // sample; fall back to the arm-time playhead only if that latch is unset.
+        // The audio thread latches the exact project frame of the first captured
+        // sample (0 if the latch were never set, which the arm path prevents).
         let start_frame = capture.start_frame.load(Relaxed) as usize;
         // The capture worker builds the track with `start: 0`; without this the
         // take is installed at the top of the timeline (or silently outside the
@@ -2925,6 +2887,55 @@ impl PracticeUi {
     }
 }
 
+/// Bring an imported backing track to a known monitor peak so its default
+/// gain is musical instead of "whatever the file was mastered to". The
+/// peak measured is the 4× **true** peak, not the base-rate sample peak:
+/// mastered material routinely carries +1–2 dB of inter-sample overshoot,
+/// and normalising those to −6 dBFS by sample peak left the true peak over
+/// the mix limiter's knee (ducking the guitar on every beat). The gain is
+/// clamped to a sane ±12 dB range so a near-silent file is not amplified
+/// into its noise floor. Imports only — raw takes keep their recorded level.
+fn normalize_import(track: &mut PlayerTrack) {
+    let mut os_l = crate::dsp::oversample::Oversampler4::new(48_000.0);
+    let mut os_r = crate::dsp::oversample::Oversampler4::new(48_000.0);
+    let mut peak = 0.0f32;
+    for &x in &track.l {
+        peak = peak.max(x.abs());
+        for &u in &os_l.upsample(x) {
+            peak = peak.max(u.abs());
+        }
+    }
+    for &x in &track.r {
+        peak = peak.max(x.abs());
+        for &u in &os_r.upsample(x) {
+            peak = peak.max(u.abs());
+        }
+    }
+    if peak <= 1e-6 {
+        return;
+    }
+    let target = crate::dsp::effects::db_to_lin(IMPORT_PEAK_DBFS);
+    let gain = (target / peak).clamp(0.25, 4.0);
+    if (gain - 1.0).abs() < 1e-6 {
+        return;
+    }
+    for x in &mut track.l {
+        *x *= gain;
+    }
+    for x in &mut track.r {
+        *x *= gain;
+    }
+}
+
+/// Worker-side finish: an import is normalised to the monitor peak; a raw take
+/// keeps its recorded level.
+fn prepare_decoded(kind: TrackKind, mut decoded: DecodedTrack) -> DecodedTrack {
+    if kind == TrackKind::Import {
+        normalize_import(&mut decoded.track);
+    }
+    decoded
+}
+
 fn to_player_kind(kind: TrackKind) -> PlayerKind {
     match kind {
         TrackKind::Import => PlayerKind::Import,
@@ -3364,7 +3375,7 @@ mod tests {
             r: vec![-0.5, 0.5, 0.0],
             start: 0,
         };
-        PracticeUi::normalize_import(&mut track);
+        normalize_import(&mut track);
         let peak = track
             .l
             .iter()
@@ -3380,8 +3391,43 @@ mod tests {
             r: vec![0.0; 4],
             start: 0,
         };
-        PracticeUi::normalize_import(&mut silent);
+        normalize_import(&mut silent);
         assert!(silent.l.iter().all(|&x| x == 0.0));
+    }
+
+    /// The decode worker normalises imports to the monitor peak but leaves raw
+    /// takes at their recorded level — a take must not be silently gain-ridden.
+    #[test]
+    fn decoded_imports_are_normalised_and_takes_are_not() {
+        // A 0.25-amplitude sine starts at zero, so it has no onset step and its
+        // true peak is its sample peak; the import must land on the target while
+        // the take keeps its recorded level.
+        let samples: Vec<f32> = (0..240)
+            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48_000.0).sin() * 0.25)
+            .collect();
+        let decoded = || DecodedTrack {
+            track: PlayerTrack {
+                l: samples.clone(),
+                r: samples.clone(),
+                start: 0,
+            },
+            source_sample_rate: 48_000,
+            source_channels: 2,
+        };
+        let import = prepare_decoded(TrackKind::Import, decoded());
+        let take = prepare_decoded(TrackKind::RawTake, decoded());
+        let target = crate::dsp::effects::db_to_lin(IMPORT_PEAK_DBFS);
+        let peak = |t: &PlayerTrack| t.l.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+        assert!(
+            (peak(&import.track) - target).abs() < 1e-3,
+            "import peak {} != target {target}",
+            peak(&import.track)
+        );
+        assert!(
+            (peak(&take.track) - 0.25).abs() < 1e-3,
+            "a raw take must keep its level, got {}",
+            peak(&take.track)
+        );
     }
 
     /// A mastered backing track carries inter-sample true peaks above its
@@ -3403,7 +3449,7 @@ mod tests {
             r: samples,
             start: 0,
         };
-        PracticeUi::normalize_import(&mut track);
+        normalize_import(&mut track);
         let target = crate::dsp::effects::db_to_lin(IMPORT_PEAK_DBFS);
         let mut os = crate::dsp::oversample::Oversampler4::new(sr);
         let mut true_peak = 0.0f32;

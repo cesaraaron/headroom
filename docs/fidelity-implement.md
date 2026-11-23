@@ -2739,8 +2739,12 @@ each pinned by a test named in the remediation plan
   **0.0 dB** GR and a backing's kick cannot duck the guitar (or vice versa).
   Imports are normalized to −6 dBFS **true** peak with a 4× oversampler, because
   mastered material carries +1–2 dB of inter-sample overshoot that sample-peak
-  normalization left in the mix. The inter-stream ring push is now frame-atomic:
-  a full ring drops the whole stereo frame instead of half of one.
+  normalization left in the mix — on the decode worker, not in the TUI tick
+  (the scan is a 4× pass over every sample). The inter-stream ring push is now
+  frame-atomic: a full ring drops the whole stereo frame instead of half of one.
+  The metronome click (`CLICK_GAIN 0.5 → 0.12`) is budgeted into the same margin:
+  at 0.5 every beat put `(0.891 + 0.5012 + 0.5) × 0.5623 = 1.064` into the
+  summer and ducked guitar + backing ~1.8 dB per click.
 - **Recorded take alignment.** A captured take is stamped with the audio
   thread's `start_frame` before it is installed, so it plays where it was
   recorded instead of at 0:00 (or silent, if recorded inside a loop region).
@@ -2756,10 +2760,20 @@ each pinned by a test named in the remediation plan
   −1.7 dB.) The A3 harmonic ratio at gain 0.95 is 12% (test floor 10%), and
   `amps_are_loudness_matched` holds at 0.0650.
 
-`docs/fidelity/baseline-synth-48k.toml` was re-blessed; four of the five presets
-move 0.2–0.4 LU quieter and Back in Black by 0.01 LU (the limiter no longer rides
-its clamp on transients). The bundled presets do not use the Mesa, so no preset
-voicing changed.
+`docs/fidelity/baseline-synth-48k.toml` was re-blessed. Level changes are small
+(`lufs_i` −0.01 on Back in Black, −0.23…−0.36 on the other four; crest +0.04…+0.26
+dB on four, −0.10 on Back in Black), but the largest LTAS band move is **1.89 dB
+at 3.56 kHz** on `eagles_hotel_california_solo` (others ≤0.70 dB). The likely cause
+is less inter-cycle gain modulation on peaks (the peak-hold and the corner-gain
+change), not a changed rig; the presets do not use the Mesa, and no preset
+voicing was edited.
+
+**pending maintainer listening:** the Recto's low end and gain-pot taper changed
+audibly (inter-stage HPs 225/320 → 120/180 Hz, +5 dB preamp). `amp_analysis --cab`
+now reports `Mesa + Mesa cab`: pluck E2 sustain **−2.4 dB @300 ms (DI −6.4)**,
+was −8.1 dB (DI −6.4); A3 sustain −1.1 dB (DI −6.7); response at 70/88/111 Hz
+−17.1/−8.9/−6.2 dB. The `voice`/`stage_hp_1` pair is the knob if the low end
+reads too full in use — not the output trim.
 
 **Deviation from the plan:** the plan proposed Mesa corners of 160/240 Hz and no
 preamp-gain change. Measured, that combination still sustained 3.6 dB *worse*

@@ -1902,6 +1902,37 @@ mod tests {
         );
     }
 
+    /// The metronome rides the monitor bus, so its peak is part of the same
+    /// headroom budget: a click over a hot guitar and a −6 dBFS backing must not
+    /// engage the mix limiter on every beat (that is the backing-duck pumping
+    /// from the other direction).
+    #[test]
+    fn a_metronome_click_does_not_engage_the_mix_limiter() {
+        const GUITAR: f32 = MIX_CEILING;
+        const BACKING: f32 = 0.5;
+        let monitor = BACKING + crate::dsp::metronome::CLICK_GAIN;
+        let mut lim = stage();
+        // Settle as in the case above (detector start-up + gain release).
+        for _ in 0..(lim.latency() + 19_200) {
+            output_stage(GUITAR, GUITAR, 0.0, 0.0, monitor, monitor, &mut lim);
+        }
+        let _ = lim.take_gr_db();
+        let mut worst = 0.0f32;
+        for _ in 0..4_800 {
+            let (l, _) = output_stage(GUITAR, GUITAR, 0.0, 0.0, monitor, monitor, &mut lim);
+            worst = worst.max(l.abs());
+        }
+        let gr = lim.take_gr_db();
+        assert_eq!(
+            gr, 0.0,
+            "the metronome click engages the mix limiter (got {gr:.3} dB GR) — it must fit CLICK_GAIN into the headroom budget"
+        );
+        assert!(
+            worst <= MIX_CEILING + 1e-3,
+            "the mix limiter let {worst} through (ceiling {MIX_CEILING})"
+        );
+    }
+
     /// Stacked live + take + monitor is still caught by the sum limiter at
     /// −1 dBFS.
     #[test]

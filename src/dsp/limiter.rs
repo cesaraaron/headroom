@@ -678,6 +678,28 @@ mod tests {
         );
     }
 
+    /// Once the signal is back under the knee the gain must settle at exactly
+    /// unity, so the GR readout truly clears. A release step below one f32 ulp
+    /// used to freeze the gain at ~0.99996 and report −0.0003 dB forever.
+    #[test]
+    fn gain_settles_at_exactly_unity_after_a_peak() {
+        let mut lim = Limiter::new(48_000.0);
+        for _ in 0..2_000 {
+            lim.process(1.0, 1.0);
+        }
+        // 0.5 s is twenty release constants: the tail is at the f32 rounding
+        // floor, which is exactly where the smoother used to freeze.
+        for _ in 0..24_000 {
+            lim.process(0.0, 0.0);
+        }
+        assert_eq!(lim.gain, 1.0, "gain stalled at {}", lim.gain);
+        let _ = lim.take_gr_db();
+        for _ in 0..100 {
+            lim.process(0.0, 0.0);
+        }
+        assert_eq!(lim.take_gr_db(), 0.0, "GR readout did not clear");
+    }
+
     /// An asymmetric 82.41 Hz low-E note (positive peak +1.8, negative half
     /// scaled by 0.5, period 12.13 ms) must not droop its detector envelope
     /// between positive peaks, must not modulate `gain` at 82 Hz once settled,

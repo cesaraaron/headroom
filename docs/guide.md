@@ -103,17 +103,20 @@ track, the metronome, or the looper, which is what makes it useful for balancing
 the guitar against a backing track. The top of its range reaches the chain's
 output ceiling, so turning it up past the point where the signal is already loud
 engages the limiter — just as winding up a real power amp does. At the output the
-guitar and backing are each given 5 dB of internal headroom and summed through one
-safety limiter, so the backing is never ducked under your playing and the
-guitar/backing balance is preserved; the limiter stays fully open on ordinary
-playing and only catches a stacked take or a hot backing. That costs about 5 dB of
+guitar, backing, and metronome click are summed and the mix is given 5 dB of
+internal headroom before one safety limiter, so the backing is never ducked under
+your playing and the guitar/backing balance is preserved; the limiter stays fully
+open on ordinary playing — including with the metronome running — and only catches
+a stacked take or an over-hot backing. That costs about 5 dB of
 output level — turn up your interface or headphones to compensate. Imports are
 normalized to −6 dBFS true peak, and you balance the two with the track gain and
 the MASTER.
 
 The **OUT** meter shows the output level, the held true-peak tick, and the
-limiter's gain reduction in dB beside the `LIM` badge, so you can see exactly how
-hard the ceiling is working. Press **`F3`** to cycle the UI theme — `rust` (the
+total gain reduction in dB beside the `LIM` badge — the rig's own master limiter
+plus the output ceiling, so a solo guitar that is being held down shows it even
+when the final mix limiter is untouched. Press **`F3`** to cycle the UI theme —
+`rust` (the
 default, the warm amber-orange of the project this one is forked from) or `teal`;
 the choice is saved and restored on restart.
 

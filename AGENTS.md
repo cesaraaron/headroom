@@ -57,7 +57,8 @@ same −5 dB `MIX_HEADROOM` trim, are summed, and the whole mix goes through one
 stereo-linked lookahead limiter at −1 dBFS (`MIX_CEILING`). The trim leaves a
 full-scale guitar plus a −6 dBFS true-peak backing 0.86 dB below the limiter
 knee, so the limiter stays fully open (0.0 dB gain reduction) and the backing is
-never ducked under the guitar; any gain reduction it does apply is shared by both
+never ducked under the guitar; the metronome click (`CLICK_GAIN = 0.12`) is
+budgeted into that same margin. Any gain reduction it does apply is shared by both
 buses, preserving the balance.
 Loudness is made up after the converter (interface/headphone volume), not by
 pushing the limiter. Imports are normalized to −6 dBFS true peak. The practice player

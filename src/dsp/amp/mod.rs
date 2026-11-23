@@ -1814,11 +1814,12 @@ mod tests {
         }
     }
 
-    /// On a plucked low E2 (82.41 Hz), every driven amp model (including Mesa)
-    /// must sustain at least as well as the dry DI at 300 ms — compression adds
-    /// sustain rather than acting as an expander. The Recto used to collapse
-    /// 1.7 dB faster than the DI because its 225/320 Hz inter-stage high-passes
-    /// stripped the fundamental as soon as the first stage stopped clipping.
+    /// On a plucked low E2 (82.41 Hz), the Mesa must sustain at least as well
+    /// as the dry DI at 300 ms — compression adds sustain rather than acting as
+    /// an expander. The Recto collapsed because its 225/320 Hz inter-stage
+    /// high-passes stripped the fundamental as soon as the first stage stopped
+    /// clipping (7.2 dB faster than the DI on this signal; `amp_analysis --cab`
+    /// reported 1.7 dB faster on its own E2 pluck).
     #[test]
     fn mesa_e2_pluck_sustains_at_least_as_long_as_dry_di() {
         let mut amp = Mesa::new(SR);

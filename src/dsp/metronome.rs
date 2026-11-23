@@ -22,7 +22,13 @@ const CLICK_DECAY: f32 = 55.0;
 /// Click duration in seconds — long enough to hear, short enough to stay tight.
 const CLICK_SECS: f32 = 0.04;
 /// Peak click amplitude in the output mix.
-const CLICK_GAIN: f32 = 0.5;
+///
+/// Budgeted against the final output stage: a full-scale guitar (0.891) plus a
+/// −6 dBFS true-peak import (0.5012) leaves 0.1447 of pre-trim sum before the
+/// mix limiter's 0.864 knee, and 0.12 leaves 0.15 dB of margin on top of the
+/// click's own sample/true peak. At the old 0.5 every beat ducked the guitar
+/// and backing by ~1.8 dB.
+pub const CLICK_GAIN: f32 = 0.12;
 
 /// Live metronome state shared between the UI and audio threads.
 ///

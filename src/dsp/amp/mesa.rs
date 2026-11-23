@@ -141,8 +141,9 @@ impl Mesa {
             // the steady low-mid level for sustained notes). It sat at 225 Hz, which
             // with the 320 Hz stage-3 corner stripped >20 dB at the 82 Hz low E: a
             // decaying E2 fell out of clipping and died into that cut, so the Recto
-            // sustained 7 dB *worse* than the raw DI (amp_analysis). 120/180 keeps
-            // the fundamental and now beats the DI by ~1.7 dB.
+            // sustained 7.2 dB worse than the DI on the continuity test's pluck
+            // (`amp_analysis --cab` read 1.7 dB worse on its own E2 pluck). 120/180
+            // keeps the fundamental and now beats the DI by ~1.7 dB.
             stage_hp_1: Biquad::highpass(sr8, 120.0, 0.707),
             // Between stage 2 and 3: ~180 Hz (silicon stage compresses harder, so a
             // tighter corner) — the chug-tightening cut, still below the fundamentals.
