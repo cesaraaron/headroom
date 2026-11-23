@@ -44,6 +44,15 @@
 //! - **Re-saving in place is safe.** See [`crate::project`].
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// Process-wide monotonic counter for session ids.
+///
+/// `SystemTime` can return the same nanosecond twice in quick succession (clock
+/// granularity), which made two `Session::new` calls share a recovery directory
+/// — intermittently, and only under a fast release build. The counter makes
+/// uniqueness structural instead of clock-dependent.
+static SESSION_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// A stable track identifier. Survives reordering and outlives any single
 /// audio-engine instance.
@@ -156,12 +165,14 @@ impl Session {
             .unwrap_or_default();
         // Two "New session" presses in the same second used to share a recovery
         // directory and overwrite each other's take-1.wav. Nanoseconds + PID make
-        // the id unique across processes too.
+        // the id unique across processes too; the sequence number makes it unique
+        // within a process even when the clock repeats a reading.
         let temp_id = format!(
-            "{}-{}-{}",
+            "{}-{}-{}-{}",
             now.as_secs(),
             now.subsec_nanos(),
-            std::process::id()
+            std::process::id(),
+            SESSION_SEQ.fetch_add(1, Relaxed)
         );
         Self {
             project_sample_rate: project_sample_rate.max(1),
