@@ -659,7 +659,7 @@ impl PracticeUi {
             self.set_error(result.generation, err);
             return touched;
         }
-        let Some(player_track) = result.track else {
+        let Some(mut player_track) = result.track else {
             self.session.remove(result.generation);
             self.reselect_after_removal();
             self.sanitize_zoom();
@@ -673,6 +673,11 @@ impl PracticeUi {
         // The audio thread records the exact project frame of the first captured
         // sample; fall back to the arm-time playhead only if that latch is unset.
         let start_frame = capture.start_frame.load(Relaxed) as usize;
+        // The capture worker builds the track with `start: 0`; without this the
+        // take is installed at the top of the timeline (or silently outside the
+        // loop region it was recorded in) even though the TUI draws it at the
+        // right offset.
+        stamp_captured_track(&mut player_track, start_frame);
         let start_ticks = self.session.frames_to_ticks(start_frame, self.sample_rate);
         let length_ticks = self.session.frames_to_ticks(frames, self.sample_rate);
         let generation = self.generation();
@@ -2927,6 +2932,17 @@ fn to_player_kind(kind: TrackKind) -> PlayerKind {
     }
 }
 
+/// Place a just-captured take's audio at the timeline frame it was recorded at.
+///
+/// The capture worker has no idea where the playhead is, so it hands back a
+/// `PlayerTrack` with `start: 0`. The UI knows the frame (the audio thread
+/// latches it at the first captured sample); stamping it here keeps playback,
+/// the drawn waveform, and the session's `start_ticks` in agreement.
+#[inline]
+fn stamp_captured_track(track: &mut PlayerTrack, start_frame: usize) {
+    track.start = start_frame;
+}
+
 fn kind_slug(kind: TrackKind) -> &'static str {
     match kind {
         TrackKind::Import => "import",
@@ -3399,6 +3415,22 @@ mod tests {
         assert!(
             true_peak <= target + 1e-3,
             "import true peak {true_peak:.4} exceeded target {target:.4} (-6 dBFS)"
+        );
+    }
+
+    /// A raw take must play back at the timeline frame it was captured at, not
+    /// at the top of the timeline (or outside the loop region it was recorded in).
+    #[test]
+    fn stamp_captured_track_sets_player_track_start_frame() {
+        let mut track = PlayerTrack {
+            l: vec![0.25; 480],
+            r: vec![0.25; 480],
+            start: 0,
+        };
+        stamp_captured_track(&mut track, 24_000);
+        assert_eq!(
+            track.start, 24_000,
+            "captured PlayerTrack must play back at its captured start_frame, not 0"
         );
     }
 

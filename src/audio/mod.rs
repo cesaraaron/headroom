@@ -1984,7 +1984,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn combined_gr_reports_program_limiting_even_when_mix_limiter_is_open() {
         let mut chain =
             crate::dsp::DspChain::new(SR, std::sync::Arc::new(crate::dsp::Params::new()));
