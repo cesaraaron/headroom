@@ -1988,6 +1988,15 @@ impl DspChain {
         self.insert.is_some() || self.ext_cab.is_some() || self.ext_amp.is_some()
     }
 
+    /// Gain reduction applied by this chain's master-bus limiter since the
+    /// last read, in dB (≤ 0.0; 0.0 when open). Exposed so the UI's `LIM`/`GR`
+    /// metering can report program limiting: the chain limiter usually eats the
+    /// peaks *before* the final mix limiter, so reading only the mix limiter
+    /// showed 0.0 dB on a solo guitar that was in continuous gain reduction.
+    pub fn take_gr_db(&mut self) -> f32 {
+        self.master_limiter.take_gr_db()
+    }
+
     /// Install (or clear, with `None`) the stereo plugin insert.
     pub fn set_insert(&mut self, insert: Option<Box<dyn StereoInsert>>) {
         self.insert = insert;

@@ -33,6 +33,22 @@ const RELEASE_MS: f32 = 25.0;
 /// set the gain by the loudest recent strum and pulled the whole phrase down.
 const ENV_RELEASE_MS: f32 = 40.0;
 
+/// Peak-hold time, milliseconds. The exponential release above is fast next to
+/// a low note's period: 12.13 ms between positive peaks of an 82.41 Hz low E
+/// drops the envelope by `1 - e^(-12.13/40) = 26%` (−2.6 dB), so an asymmetric
+/// waveform's gain sawtoothed once per cycle — 82 Hz modulation on a sustained
+/// low note, and inter-cycle overshoot into the corner clamp. Holding the
+/// envelope flat for 15 ms covers a full cycle down to drop-D (73.4 Hz,
+/// 13.6 ms) before the release may resume.
+const HOLD_MS: f32 = 15.0;
+
+/// A peak within this fraction of the held one refreshes the hold instead of
+/// counting down. The sampled/interpolated maximum of one cycle sits a hair
+/// below the exact supremum the envelope converged to (the note's period is not
+/// a whole number of samples), so an exact `peak >= env` refresh lets the hold
+/// expire on a steady note and reintroduces cycle-rate ripple.
+const HOLD_REFRESH_RATIO: f32 = 0.999;
+
 /// Gain-*application* time constant, milliseconds. Must be well under the
 /// lookahead so the gain is fully down by the time the peak arrives, otherwise
 /// the limiter overshoots and has to clip.
@@ -98,6 +114,10 @@ pub struct Limiter {
     /// peak and lag it, so the output overshot and the safety clamp base-rate-clipped
     /// the peaks on a hot signal — audible as a hiss on transients.
     env: f32,
+    /// Samples of flat peak-hold left before the envelope may decay again. See
+    /// [`HOLD_MS`]; this is what keeps a sustained low note from modulating.
+    hold_samples: usize,
+    hold_left: usize,
     attack: f32,
     release: f32,
     env_release: f32,
@@ -148,6 +168,8 @@ impl Limiter {
             makeup,
             gain: 1.0,
             env: 0.0,
+            hold_samples: (sr * HOLD_MS / 1000.0).round() as usize,
+            hold_left: 0,
             attack: 1.0 - (-1.0 / (ATTACK_MS / 1000.0 * sr)).exp(),
             release,
             env_release: (-1.0 / (ENV_RELEASE_MS / 1000.0 * sr)).exp(),
@@ -186,6 +208,7 @@ impl Limiter {
         self.pos = 0;
         self.gain = 1.0;
         self.env = 0.0;
+        self.hold_left = 0;
         self.det_l.reset();
         self.det_r.reset();
         self.corner_l.reset();
@@ -206,15 +229,26 @@ impl Limiter {
         for &u in up_l.iter().chain(up_r.iter()) {
             peak = peak.max(u.abs());
         }
-        // Peak-hold envelope: instant attack, ~40 ms release. The gain computer runs
-        // off this, *not* the raw sample — following the waveform made the gain dip
-        // at every cycle's peak and lag it, so the output overshot and the safety
-        // clamp base-rate-clipped those peaks (an audible hiss on transients).
-        self.env = if peak > self.env {
-            peak
+        // Peak-hold envelope: instant attack, flat for HOLD_MS, then ~40 ms
+        // release. The gain computer runs off this, *not* the raw sample —
+        // following the waveform made the gain dip at every cycle's peak and lag
+        // it, so the output overshot and the safety clamp base-rate-clipped those
+        // peaks (an audible hiss on transients). The flat hold covers a whole
+        // cycle of the lowest guitar notes, so an asymmetric waveform's one tall
+        // half-cycle per period sets the gain for the entire period instead of
+        // letting it sawtooth at 82 Hz.
+        if peak >= self.env {
+            self.env = peak;
+            self.hold_left = self.hold_samples;
+        } else if peak >= self.env * HOLD_REFRESH_RATIO {
+            // The next cycle of the same note, read a hair under the held peak.
+            // Refresh the hold without pulling the envelope down.
+            self.hold_left = self.hold_samples;
+        } else if self.hold_left > 0 {
+            self.hold_left -= 1;
         } else {
-            self.env * self.env_release
-        };
+            self.env *= self.env_release;
+        }
         // Gain that keeps the envelope at the ceiling; 1.0 when already under it.
         // `MARGIN` leaves a hair of headroom, so the gain's residual lag never even
         // reaches the clamp on ordinary material.
@@ -231,25 +265,28 @@ impl Limiter {
 
         // Oversampled corner: clamp the gained signal per high-rate sample and
         // decimate back, so an over between base-rate samples is turned down
-        // instead of base-rate-clipped. Counts one hit per base-rate sample
-        // where any phase clamped (ordered comparisons, so NaN still counts
-        // as nothing — same as the old absolute-value check).
+        // instead of base-rate-clipped. The gain is applied *inside* the 4×
+        // closure, at the center of the oversampler, so the interpolator sees
+        // the clean delayed signal: multiplying before `corner_l` spent its
+        // ~5.5-sample interpolation lag of lookahead and smeared each fast gain
+        // change through the 12-tap interpolation FIR. Counts one hit per
+        // base-rate sample where any phase clamped (ordered comparisons, so NaN
+        // still counts as nothing — same as the old absolute-value check).
         let ceil = self.ceiling;
+        let g = self.gain;
         let mut hit = false;
-        let yl = self
-            .corner_l
-            .process(self.delay_l[self.pos] * self.gain, |u| {
-                let c = u.clamp(-ceil, ceil);
-                hit = hit || c < u || c > u;
-                c
-            });
-        let yr = self
-            .corner_r
-            .process(self.delay_r[self.pos] * self.gain, |u| {
-                let c = u.clamp(-ceil, ceil);
-                hit = hit || c < u || c > u;
-                c
-            });
+        let yl = self.corner_l.process(self.delay_l[self.pos], |u| {
+            let ug = u * g;
+            let c = ug.clamp(-ceil, ceil);
+            hit = hit || c < ug || c > ug;
+            c
+        });
+        let yr = self.corner_r.process(self.delay_r[self.pos], |u| {
+            let ug = u * g;
+            let c = ug.clamp(-ceil, ceil);
+            hit = hit || c < ug || c > ug;
+            c
+        });
         if hit {
             self.clamp_hits += 1;
         }
@@ -633,4 +670,36 @@ mod tests {
             "true peak {lim_peak:.4} escapes the ceiling {CEILING}"
         );
     }
+
+    /// An asymmetric 82.41 Hz low-E note (positive peak +1.8, negative half
+    /// scaled by 0.5, period 12.13 ms) must not droop its detector envelope
+    /// between positive peaks, must not modulate `gain` at 82 Hz once settled,
+    /// and must never fire the 4x safety clamp.
+    #[test]
+    fn asymmetric_low_e_sustain_has_no_cycle_ripple_or_clamp_hits() {
+        let sr = 48_000.0;
+        let mut lim = Limiter::new(sr);
+        let mut settled_min = 1.0f32;
+        let mut settled_max = 0.0f32;
+        for i in 0..48_000 {
+            let t = i as f32 / sr;
+            let s = (2.0 * std::f32::consts::PI * 82.41 * t).sin();
+            let x = if s >= 0.0 { s * 1.8 } else { s * 0.9 };
+            lim.process(x, x);
+            if i >= 24_000 {
+                settled_min = settled_min.min(lim.gain);
+                settled_max = settled_max.max(lim.gain);
+            }
+        }
+        assert_eq!(
+            lim.clamp_hits, 0,
+            "asymmetric low-E triggered {} hard-clamp hits",
+            lim.clamp_hits
+        );
+        assert!(
+            settled_max - settled_min < 0.005,
+            "limiter gain modulated across 82.4 Hz cycle: min {settled_min:.4}, max {settled_max:.4}"
+        );
+    }
 }
+

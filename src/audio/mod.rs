@@ -835,6 +835,21 @@ fn output_stage(
     limiter.process(program_l + monitor_l, program_r + monitor_r)
 }
 
+/// Total gain reduction to report to the UI, in dB.
+///
+/// The guitar can be turned down by its own chain master limiter, by the
+/// re-amped take bus limiter, and finally by the mix limiter. The program
+/// limiters are in series per bus (whichever bit harder is what that bus
+/// gets — the two buses are summed, so the smaller of the two is pessimistic
+/// but never under-reports the guitar), and the mix limiter then applies its
+/// own gain on top of the sum. A solo guitar at the chain ceiling usually
+/// shows `mix_gr == 0.0` while the chain limiter is working, so reading only
+/// the mix limiter reported a false `0.0 dB`.
+#[inline]
+fn combined_gr_db(chain_gr: f32, take_gr: f32, mix_gr: f32) -> f32 {
+    chain_gr.min(take_gr) + mix_gr
+}
+
 /// True-peak hold for the OUT meter: 4× upsample-only measurement over the
 /// final summed output (before the converter clamp), block max into a
 /// slow-decay hold. The old code held the *sample* peak here, which is
@@ -1114,16 +1129,23 @@ impl InputState {
         self.levels.input.store(self.in_env, Relaxed);
         self.levels.output.store(self.out_env, Relaxed);
         self.levels.output_peak.store(self.out_peak.peak(), Relaxed);
-        // Final mix-limiter gain reduction since the last callback (take resets
-        // the latch, so this covers exactly this callback's chunks). It is the
-        // whole mix now: a hot backing can move it, which is the point.
+        // Final gain reduction since the last callback (each take resets its
+        // latch, so this covers exactly this callback's chunks). The chain and
+        // take-bus master limiters usually eat the guitar's peaks before the
+        // mix limiter sees them, so all three are combined: reading only the
+        // mix limiter reported 0.0 dB on a solo guitar in continuous gain
+        // reduction.
+        let chain_gr = self.chain.take_gr_db();
+        let take_gr = if self.take_bus_idle {
+            0.0
+        } else {
+            self.take_chain.take_gr_db()
+        };
         let mix_gr = self.mix_limiter.take_gr_db();
-        self.levels.gr_db.store(mix_gr, Relaxed);
-        // Fade rather than latch, so the indicator releases on its own. The mix
-        // limiter is the authoritative "the mix touched the ceiling" signal: its
-        // knee *is* the ceiling, unlike the old 0.95 guess (which was the retired
-        // soft-clip knee and lit before the limiter did anything).
-        if mix_gr < 0.0 {
+        let total_gr = combined_gr_db(chain_gr, take_gr, mix_gr);
+        self.levels.gr_db.store(total_gr, Relaxed);
+        // Fade rather than latch, so the indicator releases on its own.
+        if total_gr < 0.0 {
             self.limit_indicator = 1.0;
         }
         // The decay is a per-sample coefficient; apply it once per callback.
@@ -1943,5 +1965,30 @@ mod tests {
             tp.push(0.0, 0.0);
         }
         assert_eq!(tp.peak(), 0.0, "silent peak is not zero");
+    }
+
+    #[test]
+    fn combined_gr_reports_program_limiting_even_when_mix_limiter_is_open() {
+        let mut chain =
+            crate::dsp::DspChain::new(SR, std::sync::Arc::new(crate::dsp::Params::new()));
+        for i in 0..4_800 {
+            let x = (2.0 * std::f32::consts::PI * 110.0 * i as f32 / SR).sin() * 0.8;
+            let _ = chain.process(x);
+        }
+        let chain_gr = chain.take_gr_db();
+        assert!(
+            chain_gr < -0.5,
+            "hot guitar did not engage chain master_limiter: {chain_gr}"
+        );
+        let total = super::combined_gr_db(chain_gr, 0.0, 0.0);
+        assert!(
+            (total - chain_gr).abs() < 1e-6,
+            "combined_gr_db hid program limiting: {total} vs {chain_gr}"
+        );
+        let stacked = super::combined_gr_db(-2.0, -3.5, -1.0);
+        assert!(
+            (stacked - -4.5).abs() < 1e-6,
+            "expected worst program + mix GR: {stacked}"
+        );
     }
 }
