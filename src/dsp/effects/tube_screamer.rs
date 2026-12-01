@@ -49,6 +49,8 @@ pub struct TubeScreamer {
     tone: OnePoleLp,      // variable 1-pole LP tone control (1 kΩ / 0.22 µF network)
     last_tone: f32,
     last_drive: f32,
+    /// LEVEL is an output multiplier; a live move must not step the waveform.
+    level_smooth: SmoothedGain,
 }
 
 /// Clipping-stage series resistance and drive pot (circuit values, ohms).
@@ -85,6 +87,7 @@ impl TubeScreamer {
             tone: OnePoleLp::new(),
             last_tone: -1.0, // force first update
             last_drive: -1.0,
+            level_smooth: SmoothedGain::new(0.5, sr),
         };
         ts.set_tone(0.6);
         ts.set_drive(0.0);
@@ -139,7 +142,8 @@ impl TubeScreamer {
         // The real pedal's output coupling cap; strips any residual offset.
         let x = self.out_dc_block.process(x);
 
-        self.tone.process(x) * level * 0.5
+        self.level_smooth.set(level.clamp(0.0, 1.0));
+        self.tone.process(x) * self.level_smooth.step() * 0.5
     }
 }
 
@@ -438,5 +442,24 @@ mod tests {
             (3.0..7.5).contains(&ratio),
             "feedback pole missing or wrong: 8 kHz drive ratio {ratio:.2} (shelf-alone ≈9.8, with-pole ≈5.8)"
         );
+    }
+
+    /// The LEVEL knob is an output multiplier; a live move must ramp, not step.
+    #[test]
+    fn level_knob_is_smoothed() {
+        let mut ts = TubeScreamer::new(SR);
+        for _ in 0..2000 {
+            ts.process(0.1, 0.5, 0.5, 0.5);
+        }
+        ts.process(0.1, 0.5, 0.5, 1.0);
+        assert!(
+            ts.level_smooth.value() < 0.6,
+            "LEVEL stepped to {}",
+            ts.level_smooth.value()
+        );
+        for _ in 0..4000 {
+            ts.process(0.1, 0.5, 0.5, 1.0);
+        }
+        assert!((ts.level_smooth.value() - 1.0).abs() < 1e-3);
     }
 }

@@ -1,4 +1,4 @@
-use super::{OnePoleLp, SmoothedGain, param_changed};
+use super::{Adaa1, OnePoleLp, SmoothedGain, int_hard_clip, int_tanh, param_changed};
 use crate::dsp::biquad::Biquad;
 use crate::dsp::oversample::Oversampler4;
 
@@ -25,6 +25,9 @@ pub struct Rat {
     last_filter: f32,
     drive: SmoothedGain,
     level: SmoothedGain,
+    /// First-order ADAA on the silicon clip: the hard knee's harmonics would
+    /// otherwise fold back at 4× as metallic harshness.
+    adaa: Adaa1,
 }
 
 impl Rat {
@@ -39,6 +42,7 @@ impl Rat {
             last_filter: -1.0,
             drive: SmoothedGain::with_ms(1.0, 8.0, sr),
             level: SmoothedGain::with_ms(1.0, 8.0, sr),
+            adaa: Adaa1::new(),
         };
         r.fixed_lp.set_cutoff(6500.0, sr);
         r.set_filter(0.0);
@@ -66,7 +70,8 @@ impl Rat {
         self.drive.set(1.0 + dist.clamp(0.0, 1.0) * 60.0);
         let gain = self.drive.step();
 
-        let x = self.os.process(x, |u| rat_clip(u * gain));
+        let adaa = &mut self.adaa;
+        let x = self.os.process(x, |u| adaa.process(u * gain, rat_clip, rat_clip_int));
 
         let x = self.fixed_lp.process(x);
         let x = self.filter.process(x);
@@ -83,6 +88,13 @@ fn rat_clip(u: f32) -> f32 {
     let x = u * 2.0;
     let hard = x.clamp(-1.0, 1.0);
     (0.75 * hard + 0.25 * x.tanh()) * 0.8
+}
+
+/// Exact antiderivative of [`rat_clip`] with respect to its argument, for ADAA.
+#[inline]
+fn rat_clip_int(u: f32) -> f32 {
+    let x = u * 2.0;
+    0.5 * 0.8 * (0.75 * int_hard_clip(x) + 0.25 * int_tanh(x))
 }
 
 #[cfg(test)]

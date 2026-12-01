@@ -1,4 +1,4 @@
-use super::param_changed;
+use super::{SmoothedGain, param_changed};
 use crate::dsp::biquad::Biquad;
 use crate::dsp::oversample::Oversampler8;
 
@@ -64,6 +64,10 @@ pub struct MetalCore {
     last_high: f32,
     // Post-clip LP (base rate) — tames the harsh clip fizz above the useful range.
     post_clip_lp: Biquad,
+    /// DIST and LEVEL smoothers: DIST spans 22× of gain and LEVEL is an output
+    /// multiplier, so a live move must be ramped.
+    dist_smooth: SmoothedGain,
+    level_smooth: SmoothedGain,
 }
 
 impl MetalCore {
@@ -95,6 +99,8 @@ impl MetalCore {
             // 7 kHz post-clip LP: keeps the bite but rolls the brittle fizz off
             // before the amp's gain stage.
             post_clip_lp: Biquad::lowpass(sr, 7000.0, 0.707),
+            dist_smooth: SmoothedGain::new(1.0, sr),
+            level_smooth: SmoothedGain::new(1.0, sr),
         };
         m.update_low(0.5);
         m.update_high(0.5);
@@ -136,7 +142,8 @@ impl MetalCore {
         // ~86× cascade small-signal gain was the ML-2's "noise": a high-gain clip
         // amplifies a quiet noise floor by its small-signal slope, and only the
         // loud, rail-pinned peaks are unaffected by pulling that slope down.
-        let gain = 1.0 + dist * 21.0;
+        self.dist_smooth.set(dist.clamp(0.0, 1.0));
+        let gain = 1.0 + self.dist_smooth.step() * 21.0;
 
         // 8× oversampled cascaded clip: tighten (pre-clip HP), saturate, then push
         // into a second, gentler stage. `pre_clip_hp` is borrowed directly so it
@@ -161,7 +168,8 @@ impl MetalCore {
         // Tame the residual top-end fizz before the amp.
         let x = self.post_clip_lp.process(x);
 
-        x * level * 0.5
+        self.level_smooth.set(level.clamp(0.0, 1.0));
+        x * self.level_smooth.step() * 0.5
     }
 }
 
@@ -377,5 +385,32 @@ mod tests {
                 100.0 * frac
             );
         }
+    }
+
+    /// LEVEL and DIST are live knobs; both must be ramped, not stepped. An
+    /// unsmoothed LEVEL jump is a click and an unsmoothed DIST jump is a 22×
+    /// gain step into the clippers.
+    #[test]
+    fn level_and_dist_knobs_are_smoothed() {
+        let mut m = MetalCore::new(48_000.0);
+        for _ in 0..2000 {
+            m.process(0.1, 0.2, 0.5, 0.5, 0.5);
+        }
+        m.process(0.1, 1.0, 0.5, 0.5, 1.0);
+        assert!(
+            m.level_smooth.value() < 0.6,
+            "LEVEL stepped to {}",
+            m.level_smooth.value()
+        );
+        assert!(
+            m.dist_smooth.value() < 0.6,
+            "DIST stepped to {}",
+            m.dist_smooth.value()
+        );
+        for _ in 0..4000 {
+            m.process(0.1, 1.0, 0.5, 0.5, 1.0);
+        }
+        assert!((m.level_smooth.value() - 1.0).abs() < 1e-3);
+        assert!((m.dist_smooth.value() - 1.0).abs() < 1e-3);
     }
 }

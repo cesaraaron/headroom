@@ -225,6 +225,73 @@ impl SmoothedGain {
     }
 }
 
+/// First-order Antiderivative Anti-Aliasing (ADAA1) for a memoryless waveshaper.
+///
+/// A hard or asymmetric clip has a discontinuous derivative, so its harmonics
+/// decay slowly and fold back into the audio band even at 4×/8× oversampling.
+/// ADAA reconstructs the *integral* of the shaper over each sample interval and
+/// differentiates it, which is equivalent to much higher oversampling for the
+/// cost of one subtraction and divide per sample:
+///
+/// `y[n] = (F(x[n]) - F(x[n-1])) / (x[n] - x[n-1])`
+///
+/// where `F` is the closed-form antiderivative of the shaper `f`.
+pub(super) struct Adaa1 {
+    prev_x: f32,
+    prev_f: f32,
+}
+
+impl Adaa1 {
+    pub const fn new() -> Self {
+        Self {
+            prev_x: 0.0,
+            prev_f: 0.0,
+        }
+    }
+
+    /// Evaluate ADAA1 for sample `x`, the memoryless shaper `f(x)` and its
+    /// antiderivative `int_f(x)`. When two samples are (near) equal the quotient
+    /// is singular, so fall back to the shaper at the interval midpoint — the
+    /// limit the quotient converges to.
+    #[inline]
+    pub fn process(
+        &mut self,
+        x: f32,
+        f: impl FnOnce(f32) -> f32,
+        int_f: impl FnOnce(f32) -> f32,
+    ) -> f32 {
+        let fx = int_f(x);
+        let dx = x - self.prev_x;
+        let y = if dx.abs() > 1e-5 {
+            (fx - self.prev_f) / dx
+        } else {
+            f(0.5 * (x + self.prev_x))
+        };
+        self.prev_x = x;
+        self.prev_f = fx;
+        y
+    }
+}
+
+/// Antiderivative of the unit hard clipper `f(x) = clamp(x, -1, 1)`.
+#[inline]
+pub(super) fn int_hard_clip(x: f32) -> f32 {
+    let ax = x.abs();
+    if ax <= 1.0 {
+        0.5 * x * x
+    } else {
+        ax - 0.5
+    }
+}
+
+/// Antiderivative of `tanh`: `ln(cosh x)`, evaluated in the numerically stable
+/// form `|x| + ln(1 + e^(-2|x|)) - ln 2` so it never overflows for large |x|.
+#[inline]
+pub(super) fn int_tanh(x: f32) -> f32 {
+    let ax = x.abs();
+    ax + (-2.0 * ax).exp().ln_1p() - std::f32::consts::LN_2
+}
+
 /// Convert decibels to a linear amplitude ratio.
 #[inline]
 pub fn db_to_lin(db: f32) -> f32 {
@@ -400,6 +467,28 @@ mod tests {
                 assert!((got - want).abs() < 1e-3, "i={i} f={f}: {got} vs {want}");
             }
         }
+    }
+
+    /// ADAA1 on a hard clipper must match the clipper at DC/slow signals and
+    /// remain finite and overflow-free across huge inputs.
+    #[test]
+    fn adaa1_hard_and_tanh_are_accurate_and_overflow_safe() {
+        let mut adaa = super::Adaa1::new();
+        for i in 0..1000 {
+            let x = (i as f32 * 0.01).sin() * 0.5;
+            let y = adaa.process(x, |u| u.clamp(-1.0, 1.0), super::int_hard_clip);
+            assert!(y.is_finite());
+        }
+        // A settled DC input must reproduce the memoryless shaper exactly.
+        let mut dc = super::Adaa1::new();
+        let mut y = 0.0;
+        for _ in 0..200 {
+            y = dc.process(0.5, |u| u.clamp(-1.0, 1.0), super::int_hard_clip);
+        }
+        assert!((y - 0.5).abs() < 1e-3, "ADAA DC output {y} != 0.5");
+        // Extreme amplitude must not overflow ln(cosh(x)).
+        assert!(super::int_tanh(500.0).is_finite());
+        assert!(super::int_tanh(-500.0).is_finite());
     }
 
     /// The smoother must not step: a hard target change should be spread over

@@ -1,4 +1,4 @@
-use super::{OnePoleLp, param_changed};
+use super::{OnePoleLp, SmoothedGain, param_changed};
 use crate::dsp::biquad::Biquad;
 use crate::dsp::oversample::Oversampler8;
 
@@ -47,6 +47,11 @@ pub struct Fuzz {
     /// Big Muff revision selected by the MUFF knob (only affects the Muff voice).
     muff_model: MuffModel,
     last_model: f32,
+    /// Knob smoothers: FUZZ scales the stage gain up to 120× (+41.5 dB) and
+    /// LEVEL/volume are output multipliers, so an unsmoothed move clicks.
+    fuzz_smooth: SmoothedGain,
+    level_smooth: SmoothedGain,
+    guitar_smooth: SmoothedGain,
 }
 
 /// The four Big Muff voicings. They share one topology; only the scoop, input
@@ -142,6 +147,9 @@ impl Fuzz {
             last_tone: -1.0, // force first update
             muff_model: MuffModel::RamsHead,
             last_model: -1.0, // force first update
+            fuzz_smooth: SmoothedGain::new(1.0, sr),
+            level_smooth: SmoothedGain::new(1.0, sr),
+            guitar_smooth: SmoothedGain::new(1.0, sr),
         };
         fz.set_tone(0.5);
         fz
@@ -202,7 +210,12 @@ impl Fuzz {
             self.set_model(MuffModel::from_norm(model));
             self.last_model = model;
         }
-        let gv = guitar.clamp(0.03, 1.0);
+        self.fuzz_smooth.set(fuzz.clamp(0.0, 1.0));
+        let fuzz = self.fuzz_smooth.step();
+        self.level_smooth.set(level.clamp(0.0, 1.0));
+        let level = self.level_smooth.step();
+        self.guitar_smooth.set(guitar.clamp(0.0, 1.0));
+        let gv = self.guitar_smooth.step().clamp(0.03, 1.0);
 
         let x = self.dc_block.process(x);
         // The guitar's own volume attenuates what reaches the pedal.
@@ -511,5 +524,53 @@ mod muff_model_tests {
         assert!(a.iter().all(|x| x.is_finite() && x.abs() < 8.0));
         let diff: f32 = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).sum();
         assert!(diff > 0.5, "Triangle and Ram's Head are identical");
+    }
+}
+
+#[cfg(test)]
+mod smoothing_tests {
+    use super::*;
+
+    /// A sudden jump in the LEVEL or FUZZ knob must be ramped by SmoothedGain,
+    /// not applied as a single-sample step discontinuity.
+    #[test]
+    fn level_and_fuzz_knobs_move_smoothly() {
+        let sr = 48_000.0;
+        let mut fz = Fuzz::new(sr);
+        for _ in 0..1000 {
+            fz.process(0.1, 0.5, 0.5, 0.2, 0.0, 1.0, 0.0);
+        }
+        let prev = fz.process(0.1, 0.5, 0.5, 0.2, 0.0, 1.0, 0.0);
+        let next = fz.process(0.1, 0.5, 0.5, 1.0, 0.0, 1.0, 0.0);
+        let settled = {
+            let mut s = 0.0;
+            for _ in 0..2000 {
+                s = fz.process(0.1, 0.5, 0.5, 1.0, 0.0, 1.0, 0.0);
+            }
+            s
+        };
+        assert!(
+            (next - prev).abs() < 0.2 * (settled - prev).abs(),
+            "Fuzz level stepped in one sample: {prev} -> {next} (settled {settled})"
+        );
+    }
+
+    /// The FUZZ knob scales the stage gain to +41.5 dB, so a live move must ramp.
+    #[test]
+    fn fuzz_knob_is_smoothed() {
+        let mut fz = Fuzz::new(48_000.0);
+        for _ in 0..1000 {
+            fz.process(0.1, 0.2, 0.5, 0.5, 0.0, 1.0, 0.0);
+        }
+        fz.process(0.1, 1.0, 0.5, 0.5, 0.0, 1.0, 0.0);
+        assert!(
+            fz.fuzz_smooth.value() < 0.6,
+            "FUZZ knob stepped to {}",
+            fz.fuzz_smooth.value()
+        );
+        for _ in 0..4000 {
+            fz.process(0.1, 1.0, 0.5, 0.5, 0.0, 1.0, 0.0);
+        }
+        assert!((fz.fuzz_smooth.value() - 1.0).abs() < 1e-3);
     }
 }

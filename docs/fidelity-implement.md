@@ -2781,3 +2781,28 @@ than the DI (failing the plan's own acceptance test) and dropped the A3 harmonic
 ratio to 5% (failing `distortion_is_harmonic_not_aliased_hash`), because
 preserving the fundamental through the cascade necessarily lowers the
 harmonics-to-fundamental ratio. The values above are the measured fix.
+
+## 2026-11-30 pro-audio DSP hardening (Tasks 1–3)
+
+Front-end detector conditioning and drive-pedal anti-aliasing changed the
+rendered presets, so `docs/fidelity/baseline-synth-48k.toml` was re-blessed.
+
+- **Task 1 — noise-gate sidechain band-pass (120 Hz–4.5 kHz).** The gate's
+  *detector* is band-limited; the audio path is untouched. No bundled preset
+  enables the gate, so no baseline trace changed from this task alone.
+- **Task 2 — compressor/wah subsonic sidechain HP + decoupled peak detector.**
+  The compressor's detector is now high-passed at 60 Hz and its envelope has an
+  instant peak attack (the attack ballistics live on the gain, not twice in
+  series). A steady DC offset or subsonic handling thump no longer ducks a note.
+  This is the dominant baseline move: low-band LTAS shifts of up to ~2.3 dB
+  (e.g. `pink_floyd_comfortably_numb_solo_2` 70 Hz −4.36 vs −6.41,
+  `pink_floyd_time_solo` 70 Hz +2.30); the presets switch the compressor in and
+  it no longer reacts to energy below the guitar band.
+- **Task 3 — RAT ADAA1 + live-knob smoothers.** First-order antiderivative
+  anti-aliasing on the RAT's silicon clip removes alias fold-back (`centroid`
+  moved ~1% on `pink_floyd_comfortably_numb_solo_2`); `SmoothedGain` on
+  Fuzz/MetalCore/TS808 snaps on the first control value, so static preset
+  renders are bit-identical.
+
+All sanity bounds hold (`sample_peak <= 1.0`, `dc_ratio <= 0.02`, finite); the
+`--check` run reports zero violations after re-blessing.
