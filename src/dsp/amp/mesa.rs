@@ -291,7 +291,8 @@ impl Amplifier for Mesa {
             let u = self.pre_clip_hp.process(u); // cut sub-bass before clipping
             // Dynamic cathode bias on stage 1, plus hard grid-blocking on truly
             // slammed inputs (DC removed by the inter-stage HP).
-            let d = self.grid.shift(self.cathode.shift(u + bias));
+            let drive = k1 / INSERTION_LOSS;
+            let d = self.grid.shift(self.cathode.shift((u + bias) * drive)) / drive;
             let s = TubeClip::AX7.stage(d, k1);
             let s = self.stage_hp_1.process(s);
             let s = TubeClip::AX7.stage(s, k2);

@@ -1,4 +1,5 @@
 use super::{
+    INSERTION_LOSS,
     AMP_MAX, AmpKnob, Amplifier, Bloom, BrightCap, CathodeBias, FrontEnd, GlobalNfb, GridBlock,
     OutputTransformer, PowerOs, SpeakerLoad, ToneCache, TubeClip, VoiceBalance, sagged_rail,
     split_gain,
@@ -228,7 +229,8 @@ impl Amplifier for Fender {
         let mut down = [0.0f32; 8];
         for (o, &u) in down.iter_mut().zip(up.iter()) {
             let u = self.pre_clip_hp.process(u);
-            let d = self.grid.shift(self.cathode.shift(u + bias));
+            let drive = k1 / INSERTION_LOSS;
+            let d = self.grid.shift(self.cathode.shift((u + bias) * drive)) / drive;
             let s = TubeClip::V6_PREAMP.stage(d, k1);
             let s = self.stage_hp.process(s);
             *o = TubeClip::V6_PREAMP.stage(s, k2);

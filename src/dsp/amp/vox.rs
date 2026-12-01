@@ -1,4 +1,5 @@
 use super::{
+    INSERTION_LOSS,
     AMP_MAX, AmpKnob, Amplifier, Bloom, BrightCap, Cached, CathodeBias, FrontEnd, GlobalNfb,
     OutputTransformer, PowerOs, SpeakerLoad, ToneCache, TubeClip, VoiceBalance, sagged_rail,
     split_gain,
@@ -241,7 +242,8 @@ impl Amplifier for Vox {
             let u = self.pre_clip_hp.process(u); // cut sub-bass before clipping
             // Dynamic cathode bias shifts the operating point under hard drive
             // before the stage-1 waveshaper; the inter-stage HP strips its DC.
-            let d = self.cathode.shift(u + bias);
+            let drive = k1 / INSERTION_LOSS;
+            let d = self.cathode.shift((u + bias) * drive) / drive;
             let s = TubeClip::EL84.stage(d, k1);
             let s = self.stage_hp.process(s);
             // The second stage's share is fixed relative to the first (was a

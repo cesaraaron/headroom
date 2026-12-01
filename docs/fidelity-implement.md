@@ -2806,3 +2806,23 @@ rendered presets, so `docs/fidelity/baseline-synth-48k.toml` was re-blessed.
 
 All sanity bounds hold (`sample_peak <= 1.0`, `dc_ratio <= 0.02`, finite); the
 `--check` run reports zero violations after re-blessing.
+
+### 2026-11-30 Task 4 — live tube bias detectors
+
+`CathodeBias` and `GridBlock` were dead: every tube amp fed them the **pre-gain**
+`u` (~0.10 on a calibrated DI) while their thresholds are authored in *waveshaper
+drive units* (`1.0`/`1.8–2.6`). The scaling was lost when `TubeClip::stage` was
+refactored to apply `k1 / INSERTION_LOSS` internally. Each amp now scales
+`(u + bias)` by its own `k1 / INSERTION_LOSS` before the detectors and divides the
+shifted result back, so the detectors see the same drive the waveshaper does:
+cathode bias blooms in proportion to gain, grid blocking stays reserved for
+slammed inputs.
+
+`docs/fidelity/baseline-synth-48k.toml` was re-blessed. Four low-band LTAS bands
+moved (max 1.12 dB at 88 Hz on `acdc_back_in_black`, plus 0.42/0.39/0.32 dB on
+111/88/222 Hz across Back in Black and Time): the biases now apply the dynamic
+operating-point shift on the driven presets. All sanity bounds hold and `--check`
+is clean after re-blessing.
+
+Tweed's fixed output trim moved `1.7853 → 1.8217` to restore the per-model
+loudness target (`amps_are_loudness_matched`, mid-band rms back to 0.0650).

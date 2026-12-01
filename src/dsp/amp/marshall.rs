@@ -1,4 +1,5 @@
 use super::{
+    INSERTION_LOSS,
     AMP_MAX, AmpKnob, Amplifier, Bloom, BrightCap, Cached, CathodeBias, DynamicPresence, FrontEnd,
     GlobalNfb, GridBlock, MASTER_DRIVE_REF, OutputTransformer, PowerOs, SpeakerLoad, SupplyRipple,
     ToneCache, TubeClip, VoiceBalance, sagged_rail, split_gain,
@@ -339,7 +340,8 @@ impl Amplifier for Marshall {
             // before the stage-1 waveshaper; a truly slammed input additionally
             // triggers hard grid-blocking (crackle-then-recover). The inter-stage
             // HP strips the DC both inject.
-            let d = self.grid.shift(self.cathode.shift(u + bias));
+            let drive = k1 / INSERTION_LOSS;
+            let d = self.grid.shift(self.cathode.shift((u + bias) * drive)) / drive;
             let s = TubeClip::AX7.stage(d, k1);
             let s = self.stage_hp.process(s);
             *o = TubeClip::AX7.stage(s, k2);
@@ -375,5 +377,73 @@ impl Amplifier for Marshall {
         // doesn't jump in volume. The master's level comes from the power-amp input
         // scale above; this is a fixed trim referenced to the default.
         x * MASTER_DRIVE_REF * 7.1809
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SR: f32 = 48_000.0;
+
+    fn run(m: &mut Marshall, peak: f32, gain: f32, n: usize) {
+        let knobs = super::super::standard_knobs(
+            crate::dsp::AmpModel::Marshall,
+            gain,
+            0.5,
+            0.5,
+            0.6,
+            0.5,
+            0.8,
+        );
+        for i in 0..n {
+            let x = (2.0 * std::f32::consts::PI * 110.0 * i as f32 / SR).sin() * peak;
+            let _ = m.process(x, &knobs);
+        }
+    }
+
+    /// The bias detectors were dead because the pre-gain signal (`~0.10` on a
+    /// calibrated DI) was compared against thresholds authored in *waveshaper
+    /// drive units* (`1.0`/`2.6`) without being scaled by the stage gain `k1`.
+    /// They must now engage in proportion to the stage drive: at high gain the
+    /// cathode bias develops on a normal DI, at clean gain it stays off.
+    #[test]
+    fn cathode_bias_engages_in_proportion_to_stage_drive() {
+        let mut hot = Marshall::new(SR);
+        run(&mut hot, 0.1035, 1.0, 24_000);
+        assert!(
+            hot.cathode.bias > 1e-3,
+            "cathode bias dead at high gain: {}",
+            hot.cathode.bias
+        );
+
+        let mut clean = Marshall::new(SR);
+        run(&mut clean, 0.1035, 0.0, 24_000);
+        assert_eq!(
+            clean.cathode.bias, 0.0,
+            "cathode bias engaged on a clean setting: {}",
+            clean.cathode.bias
+        );
+    }
+
+    /// Grid blocking is for slammed front ends only: a calibrated DI at high gain
+    /// stays below conduction, a +12 dB boost trips it.
+    #[test]
+    fn grid_block_engages_only_on_a_boosted_slam() {
+        let mut normal = Marshall::new(SR);
+        run(&mut normal, 0.1035, 1.0, 24_000);
+        assert_eq!(
+            normal.grid.bias, 0.0,
+            "grid block tripped on an unboosted DI: {}",
+            normal.grid.bias
+        );
+
+        let mut slammed = Marshall::new(SR);
+        run(&mut slammed, 0.1035 * 4.0, 1.0, 24_000);
+        assert!(
+            slammed.grid.bias > 0.1,
+            "grid block dead on a boosted slam: {}",
+            slammed.grid.bias
+        );
     }
 }
