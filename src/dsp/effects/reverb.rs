@@ -4,6 +4,7 @@
 //! → 4 series allpass filters. Comb filters provide the dense reflections; allpass
 //! filters diffuse them. The right channel's delay lines are offset by
 //! `STEREO_SPREAD` samples so the two channels decorrelate into a wide, deep tail.
+use crate::dsp::biquad::Biquad;
 use super::{SmoothedGain, param_changed};
 
 const FIXED_GAIN: f32 = 0.015;
@@ -160,6 +161,9 @@ pub struct Reverb {
     lfo_phase: f32,
     /// Wet/dry, smoothed. `reverb_mix` is a MIDI CC target.
     mix: SmoothedGain,
+    /// Sub-bass cut on the tank feed: palm-mute thumps must not pile up muddy
+    /// low-end in the comb network.
+    tank_hp: Biquad,
     sr: f32,
 }
 
@@ -176,6 +180,7 @@ impl Reverb {
             lfo_phase: 0.0,
             // `DEFAULT_REV_MIX`.
             mix: SmoothedGain::new(0.25, sr),
+            tank_hp: Biquad::highpass(sr, 90.0, 0.707),
             sr,
         };
         r.update_params(0.5, 0.4);
@@ -203,6 +208,7 @@ impl Reverb {
         self.right.clear();
         self.pre_buf.fill(0.0);
         self.pre_pos = 0;
+        self.tank_hp.clear();
     }
 
     /// `room` 0–1, `damp` 0–1, `mix` 0–1 (dry/wet). Stereo in, stereo out.
@@ -221,7 +227,8 @@ impl Reverb {
 
         // Mono-sum through a 15 ms predelay ring so pick attack stays dry.
         let delayed = self.pre_buf[self.pre_pos];
-        self.pre_buf[self.pre_pos] = (dry_l + dry_r) * 0.5 * FIXED_GAIN;
+        let mono_in = self.tank_hp.process((dry_l + dry_r) * 0.5) * FIXED_GAIN;
+        self.pre_buf[self.pre_pos] = mono_in;
         self.pre_pos += 1;
         if self.pre_pos >= self.pre_buf.len() {
             self.pre_pos = 0;
@@ -271,6 +278,31 @@ mod tests {
     }
 
     use super::*;
+
+    /// The reverb tank feed high-passes sub-bass (< 90 Hz) so palm-muted low
+    /// thumps do not bloat the wet tail relative to midrange notes.
+    #[test]
+    fn reverb_wet_tank_attenuates_sub_bass_mud() {
+        let sr = 48_000.0;
+        let wet_rms = |freq: f32| {
+            let mut rv = Reverb::new(sr);
+            let mut sum = 0.0f64;
+            for n in 0..(sr as usize) {
+                let x = (2.0 * std::f32::consts::PI * freq * n as f32 / sr).sin() * 0.5;
+                let (l, r) = rv.process(x, x, 0.6, 0.3, 1.0);
+                if n >= sr as usize / 2 {
+                    sum += ((l * l + r * r) * 0.5) as f64;
+                }
+            }
+            (sum / (sr as usize / 2) as f64).sqrt()
+        };
+        let sub = wet_rms(40.0);
+        let mid = wet_rms(400.0);
+        assert!(
+            sub < mid * 0.65,
+            "reverb tank did not attenuate 40 Hz sub-bass mud: sub {sub:.4} vs mid {mid:.4}"
+        );
+    }
 
     /// `mix = 0` must return the dry signal untouched (pure bypass).
     #[test]

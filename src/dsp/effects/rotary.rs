@@ -6,8 +6,7 @@
 //! is derived from the rotor angle, so the doppler pitch bend falls out of the
 //! delay slope instead of being a separate LFO.
 
-use super::{SmoothedGain, read_cubic};
-use crate::dsp::biquad::Biquad;
+use super::{OnePoleLp, SmoothedGain, read_cubic};
 use std::f32::consts::TAU;
 
 /// Ring length. Base 4 ms + up to 6 ms of sweep + the cubic guard, with room.
@@ -29,9 +28,11 @@ pub struct Rotary {
     horn: Vec<f32>,
     drum: Vec<f32>,
     write: usize,
-    /// Band split: the horn takes the top, the drum the bottom.
-    cross_lo: Biquad,
-    cross_hi: Biquad,
+    /// Band split: the horn takes the top, the drum the bottom. A **complementary**
+    /// first-order split: `low = LP(x)`, `high = x - low`, so `low + high == x` at
+    /// every frequency. The old LP+HP Butterworth pair was 180° apart at 800 Hz
+    /// and cancelled into a deep notch when the bands re-summed.
+    cross_lp: OnePoleLp,
     /// Rotor angles (radians) and the current, ramped speeds (Hz). The angle is
     /// integrated from the speed, so a speed ramp bends the pitch through the
     /// delay slope.
@@ -54,8 +55,11 @@ impl Rotary {
             horn: vec![0.0; ring],
             drum: vec![0.0; ring],
             write: 0,
-            cross_lo: Biquad::lowpass(sr, 800.0, 0.707),
-            cross_hi: Biquad::highpass(sr, 800.0, 0.707),
+            cross_lp: {
+                let mut lp = OnePoleLp::new();
+                lp.set_cutoff(800.0, sr);
+                lp
+            },
             angle_h: 0.0,
             angle_d: std::f32::consts::FRAC_PI_2,
             speed_h: SLOW_HORN_HZ,
@@ -73,10 +77,10 @@ impl Rotary {
     pub fn clear_buffers(&mut self) {
         self.horn.fill(0.0);
         self.drum.fill(0.0);
-        // The crossover biquads carry the last samples' tail too; `on_reorder`
-        // means "cut the tail", so reset them as well as the rings.
-        self.cross_lo.clear();
-        self.cross_hi.clear();
+        // The crossover filter carries the last samples' tail too; `on_reorder`
+        // means "cut the tail", so reset it as well as the rings.
+        self.cross_lp = OnePoleLp::new();
+        self.cross_lp.set_cutoff(800.0, self.sr);
         self.write = 0;
         #[cfg(test)]
         {
@@ -114,8 +118,8 @@ impl Rotary {
         balance: f32,
     ) -> (f32, f32) {
         let x = 0.5 * (l + r);
-        let low = self.cross_lo.process(x);
-        let high = self.cross_hi.process(x);
+        let low = self.cross_lp.process(x);
+        let high = x - low;
 
         // Write both bands at the same cursor, then read behind it.
         self.horn[self.write] = high;
@@ -199,6 +203,30 @@ mod tests {
             rr.push(b);
         }
         (l, rr)
+    }
+
+    /// At the 800 Hz crossover frequency with depth = 0 (stationary rotor),
+    /// the horn and drum bands must sum flat without a 180-degree phase
+    /// cancellation notch.
+    #[test]
+    fn crossover_does_not_cancel_at_800_hz() {
+        let mut r = Rotary::new(SR);
+        let mut sum_sq = 0.0f64;
+        let warmup = SR as usize / 4;
+        let n = SR as usize;
+        for i in 0..n {
+            let x = (2.0 * PI * 800.0 * i as f32 / SR).sin() * 0.5;
+            let (l, _) = r.process(x, x, 0.0, 0.5, 0.0, 1.0, 0.5);
+            if i >= warmup {
+                sum_sq += (l * l) as f64;
+            }
+        }
+        let rms = (sum_sq / (n - warmup) as f64).sqrt();
+        // Input RMS is 0.5 / sqrt(2) = 0.3535. A phase notch drops it near 0.
+        assert!(
+            rms > 0.25,
+            "800 Hz crossover cancelled out: output RMS {rms:.4} (expected ~0.35)"
+        );
     }
 
     #[test]

@@ -2826,3 +2826,16 @@ is clean after re-blessing.
 
 Tweed's fixed output trim moved `1.7853 → 1.8217` to restore the per-model
 loudness target (`amps_are_loudness_matched`, mid-band rms back to 0.0650).
+
+### 2026-11-30 Task 6 — Rotary complementary crossover + Reverb tank low-cut
+
+The Rotary's 800 Hz band split used an LP + HP Butterworth pair. A 2nd-order
+Butterworth LP and HP are 180° apart at the corner, so re-summing the horn and
+drum bands cancelled 800 Hz into a deep notch. It is now a **complementary
+first-order split** (`low = LP(x)`, `high = x - low`), whose bands sum to the
+input exactly at every frequency. The Reverb's comb feed also gained a 90 Hz
+high-pass so palm-mute thumps no longer build muddy low-end.
+
+`docs/fidelity/baseline-synth-48k.toml` re-blessed: six LTAS bands moved by at
+most 0.43 dB (70/176/3556 Hz on Eagles, 70 Hz on Stairway, 111/353 Hz on
+Comfortably Numb), consistent with the cleaner Rotary sum and the tank low-cut.
