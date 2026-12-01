@@ -186,6 +186,11 @@ struct SpeakerDrive {
     env: f32,
     atk: f32,
     rel: f32,
+    /// Sample rate the stage is clocked at (base rate).
+    sr: f32,
+    /// The speaker's physical fundamental resonance, in Hz (see
+    /// [`CabModel::speaker_load`](crate::dsp::CabModel::speaker_load)).
+    fs: f32,
     disp_lp: Biquad,
     /// Sized for [`DRIVE_OS_RATE`] x the longest Doppler delay in base-rate
     /// samples: `(DOPPLER_BASE + DOPPLER_DEPTH * 1.5) * 4` ~ 10.7, rounded up.
@@ -209,18 +214,36 @@ impl SpeakerDrive {
     }
 
     fn new(sr: f32) -> Self {
+        Self::new_with_resonance(sr, DISP_FC, DISP_Q)
+    }
+
+    /// Build the stage with the speaker's own cone-excursion resonance `(fs, q)`.
+    fn new_with_resonance(sr: f32, fs: f32, q: f32) -> Self {
         let coeff = |ms: f32| 1.0 - (-1.0 / (sr * ms / 1000.0)).exp();
         Self {
             env: 0.0,
             atk: coeff(PC_ATK_MS),
             rel: coeff(PC_REL_MS),
+            sr,
+            fs,
             // Clocked once per oversampled sample (see `process`), so design it
-            // at the oversampled rate or the 100 Hz corner lands at 400 Hz.
-            disp_lp: Biquad::lowpass(sr * DRIVE_OS_RATE, DISP_FC, DISP_Q),
+            // at the oversampled rate or the corner lands 4x high.
+            disp_lp: Biquad::lowpass(sr * DRIVE_OS_RATE, fs, q),
             dop_buf: [0.0; 16],
             dop_pos: 0,
             os: Oversampler4::new(sr),
         }
+    }
+
+    /// Retune the cone-excursion low-pass to a different speaker's `(fs, q)`,
+    /// preserving filter state (a cab switch is ramped, not restarted).
+    fn set_resonance(&mut self, fs: f32, q: f32) {
+        self.disp_lp.set_lowpass(self.sr * DRIVE_OS_RATE, fs, q);
+        self.fs = fs;
+    }
+
+    fn resonance_hz(&self) -> f32 {
+        self.fs
     }
 
     /// Motor droop → cone breakup → thermal power compression → Doppler FM.
@@ -942,6 +965,16 @@ impl BlendedCab {
         }
     }
 
+    /// Retune the speaker-drive excursion physics to a speaker's `(fs, q)`.
+    pub fn set_resonance(&mut self, fs: f32, q: f32) {
+        self.speaker.set_resonance(fs, q);
+    }
+
+    /// The cone-excursion resonance this cab is tuned to, in Hz.
+    pub fn resonance_hz(&self) -> f32 {
+        self.speaker.resonance_hz()
+    }
+
     /// Zero every piece of state, keeping the loaded IRs and tuning.
     ///
     /// Called when a cabinet is *selected*, because all eight are kept alive so
@@ -999,7 +1032,7 @@ pub struct CabBank {
 
 impl CabBank {
     pub fn new(sr: f32) -> Self {
-        Self {
+        let mut bank = Self {
             mesa: MesaCab::new(sr),
             marshall: MarshallCab::new(sr),
             orange: OrangeCab::new(sr),
@@ -1012,7 +1045,27 @@ impl CabBank {
             fading: None,
             ramp: 1.0,
             ramp_step: 1.0 / (crate::dsp::BYPASS_DECLICK_SECS * sr).max(1.0),
-        }
+        };
+        // Each cabinet's cone-excursion resonance follows its *own* speaker's
+        // physical (fs, q), not a hardcoded 4x12.
+        use super::CabModel;
+        let (fs, q) = CabModel::Mesa.speaker_load();
+        bank.mesa.set_resonance(fs, q);
+        let (fs, q) = CabModel::Marshall.speaker_load();
+        bank.marshall.set_resonance(fs, q);
+        let (fs, q) = CabModel::Orange.speaker_load();
+        bank.orange.set_resonance(fs, q);
+        let (fs, q) = CabModel::Wem.speaker_load();
+        bank.wem.set_resonance(fs, q);
+        let (fs, q) = CabModel::Vox.speaker_load();
+        bank.vox.set_resonance(fs, q);
+        let (fs, q) = CabModel::Fender.speaker_load();
+        bank.fender.set_resonance(fs, q);
+        let (fs, q) = CabModel::Supro.speaker_load();
+        bank.supro.set_resonance(fs, q);
+        let (fs, q) = CabModel::Tweed.speaker_load();
+        bank.tweed.set_resonance(fs, q);
+        bank
     }
 
     /// Force the next `process` to clear the selected cab and start from silence.
@@ -1110,6 +1163,31 @@ impl CabBank {
 
 #[cfg(test)]
 mod tests {
+    /// Each cabinet in CabBank must tune its SpeakerDrive cone-excursion
+    /// low-pass to that cabinet's physical speaker resonance (fs, q) from
+    /// CabModel::speaker_load(), rather than every cab sharing a hardcoded
+    /// 100 Hz / 0.9 4x12 filter.
+    #[test]
+    fn cab_bank_tunes_speaker_drive_to_each_cabs_resonance() {
+        let bank = super::CabBank::new(48_000.0);
+        assert_eq!(
+            bank.fender.resonance_hz(),
+            crate::dsp::CabModel::Fender.speaker_load().0
+        );
+        assert_eq!(
+            bank.vox.resonance_hz(),
+            crate::dsp::CabModel::Vox.speaker_load().0
+        );
+        assert_eq!(
+            bank.supro.resonance_hz(),
+            crate::dsp::CabModel::Supro.speaker_load().0
+        );
+        assert_eq!(
+            bank.marshall.resonance_hz(),
+            crate::dsp::CabModel::Marshall.speaker_load().0
+        );
+    }
+
     /// A ragged set of per-mic IRs must not panic on the audio thread.
     ///
     /// `recombine` sums three IRs sample by sample into one tap vector and used to

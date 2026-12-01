@@ -141,6 +141,17 @@ impl MarshallCab {
         self.inner.clear();
     }
 
+    /// Tune the speaker-drive cone-excursion physics to this cabinet's
+    /// physical `(fs, q)`.
+    pub fn set_resonance(&mut self, fs: f32, q: f32) {
+        self.inner.set_resonance(fs, q);
+    }
+
+    /// The cone-excursion resonance this cabinet is tuned to, in Hz.
+    pub fn resonance_hz(&self) -> f32 {
+        self.inner.resonance_hz()
+    }
+
     pub fn new(sr: f32) -> Self {
         let len = ir::ir_len(sr);
         let synth = |v: &mut dyn FnMut(f32) -> f32, t: &Texture| ir::synth(sr, len, v, t);

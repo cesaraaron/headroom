@@ -2839,3 +2839,13 @@ high-pass so palm-mute thumps no longer build muddy low-end.
 `docs/fidelity/baseline-synth-48k.toml` re-blessed: six LTAS bands moved by at
 most 0.43 dB (70/176/3556 Hz on Eagles, 70 Hz on Stairway, 111/353 Hz on
 Comfortably Numb), consistent with the cleaner Rotary sum and the tank low-cut.
+
+### 2026-11-30 Task 7 — per-cabinet speaker excursion resonance
+
+`SpeakerDrive` hardcoded a 100 Hz / Q 0.9 cone-excursion low-pass for every
+cabinet, while `CabModel::speaker_load()` already declares each speaker's real
+`(fs, q)` (Fender 76 Hz, Vox 80 Hz, Wem 88 Hz, Greenback 92 Hz, Tweed 96 Hz,
+Mesa 100 Hz, Supro 110 Hz). `CabBank::new` now calls `set_resonance` on each of
+the eight built-in cabs with its own speaker's values; `set_lowpass` preserves
+filter state, and the two-cab crossfade on a cab switch is unchanged. No baseline
+re-bless was needed — `--check` still passes.
