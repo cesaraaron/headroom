@@ -966,6 +966,10 @@ impl BlendedCab {
     }
 
     /// Retune the speaker-drive excursion physics to a speaker's `(fs, q)`.
+    ///
+    /// Uses `set_lowpass`, so the filter's `z1/z2` state survives (this runs at
+    /// construction and could be used for a live cab change) rather than
+    /// restarting the excursion state from zero.
     pub fn set_resonance(&mut self, fs: f32, q: f32) {
         self.speaker.set_resonance(fs, q);
     }
@@ -1185,6 +1189,38 @@ mod tests {
         assert_eq!(
             bank.marshall.resonance_hz(),
             crate::dsp::CabModel::Marshall.speaker_load().0
+        );
+    }
+
+    /// The per-cab resonance must actually change the cone-excursion path, not
+    /// merely be stored. This drives a low tone through two `SpeakerDrive`
+    /// instances tuned to the Fender (76 Hz) and Supro (110 Hz) speakers and
+    /// requires a measurable difference in the output — the effect is subtle
+    /// (well under 1 dB on a 4×12) but must be non-zero.
+    #[test]
+    fn speaker_drive_resonance_changes_the_low_end() {
+        use super::SpeakerDrive;
+        let sr = 48_000.0;
+        let rms = |fs: f32, q: f32| -> f32 {
+            let mut d = SpeakerDrive::new_with_resonance(sr, fs, q);
+            let n = (sr * 0.5) as usize;
+            let warm = n / 2;
+            let mut sum = 0.0f64;
+            for i in 0..n {
+                let x = (2.0 * std::f32::consts::PI * 95.0 * i as f32 / sr).sin() * 1.0;
+                let y = d.process(x);
+                if i >= warm {
+                    sum += f64::from(y * y);
+                }
+            }
+            (sum / (n - warm) as f64).sqrt() as f32
+        };
+        let fender = rms(76.0, 0.80);
+        let supro = rms(110.0, 1.00);
+        let rel = (fender - supro).abs() / fender.max(supro).max(1e-9);
+        assert!(
+            rel > 0.002,
+            "per-cab resonance is inert: fender {fender:.6} vs supro {supro:.6} ({rel:.5})"
         );
     }
 

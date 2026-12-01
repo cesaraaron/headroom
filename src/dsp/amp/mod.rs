@@ -495,20 +495,12 @@ impl OutputTransformer {
     /// [`PowerOs::shape_closed_loop`]'s 8× loop, so no oversampling happens here.
     #[inline]
     pub fn process_subsample(&mut self, u: f32) -> f32 {
-        // First-order complementary split: `low + high` is exactly `u` at every
-        // frequency, so the saturating path does not leave an out-of-phase
-        // residue at the corner the way the 2nd-order split did.
-        let low = self.lf.process(u);
-        let high = u - low;
-        // Core saturation acts on the lows only; normalised so small-signal
-        // gain is unity and only larger flux compresses.
-        let y = (low * self.drive).tanh() / self.drive + high;
-        // A touch of crossover: gain dips slightly through the zero-crossing
-        // handoff and vanishes for larger swings.
-        y - self.xover * y * (-(y * y) * 25.0).exp()
+        xfmr_shape(u, &mut self.lf, self.drive, self.xover)
     }
 
-    /// Base-rate convenience wrapper for the isolated unit tests.
+    /// Base-rate convenience wrapper for the isolated unit tests. It calls the
+    /// **same** [`xfmr_shape`] helper the production 8× loop uses, so those
+    /// tests guard the real shaper rather than a duplicated copy.
     #[cfg(test)]
     pub fn process(&mut self, x: f32) -> f32 {
         let Self {
@@ -518,13 +510,24 @@ impl OutputTransformer {
             xover,
             ..
         } = self;
-        os.process(x, |u| {
-            let low = lf.process(u);
-            let high = u - low;
-            let y = (low * *drive).tanh() / *drive + high;
-            y - *xover * y * (-(y * y) * 25.0).exp()
-        })
+        os.process(x, |u| xfmr_shape(u, lf, *drive, *xover))
     }
+}
+
+/// The transformer's per-sample shaper, shared by the production 8× loop and
+/// the isolated base-rate tests so the two can never drift apart.
+///
+/// First-order complementary split: `low + high` is exactly `u` at every
+/// frequency, so the saturating path does not leave an out-of-phase residue at
+/// the corner the way the old 2nd-order split did. Core saturation acts on the
+/// lows only (normalised so small-signal gain is unity), and a touch of
+/// crossover dips the gain through the zero-crossing handoff.
+#[inline]
+fn xfmr_shape(u: f32, lf: &mut crate::dsp::effects::OnePoleLp, drive: f32, xover: f32) -> f32 {
+    let low = lf.process(u);
+    let high = u - low;
+    let y = (low * drive).tanh() / drive + high;
+    y - xover * y * (-(y * y) * 25.0).exp()
 }
 
 /// One triode's clipping characteristic, as a per-model/per-stage instance.

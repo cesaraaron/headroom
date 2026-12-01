@@ -402,11 +402,15 @@ mod tests {
     /// The detector sidechain is band-limited (120 Hz–4.5 kHz), so the probe is a
     /// **real guitar low E**: the 82.4 Hz fundamental plus its 2nd/3rd harmonics,
     /// which is what a band-limited detector actually sees. A pure 82.4 Hz sine
-    /// (no harmonics) is deliberately rejected by the sidechain — that is the
-    /// hum/subsonic behaviour the filter exists for — so it cannot stand in for
-    /// a plucked note here.
+    /// (no harmonics) is attenuated 7.4 dB by the 120 Hz corner and cannot stand
+    /// in for a plucked note here.
+    ///
+    /// Note the **source** amplitude here is ~1.4× the open threshold; the
+    /// 120 Hz sidechain high-pass attenuates the fundamental, so what the
+    /// *detector* sees is ~0.75× the open threshold (just above the −6 dB close
+    /// threshold). This pins the hurdle that keeps a decaying low E open.
     #[test]
-    fn hysteresis_keeps_decaying_sustain_open_6db_below_open_threshold() {
+    fn hysteresis_keeps_decaying_harmonic_low_e_open() {
         const F0: f32 = 82.41;
         let threshold = 0.5f32; // -40 dB => threshold_lin = 0.01
         let thresh_lin = db_to_lin((threshold - 1.0) * 80.0);

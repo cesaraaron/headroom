@@ -2788,24 +2788,33 @@ Front-end detector conditioning and drive-pedal anti-aliasing changed the
 rendered presets, so `docs/fidelity/baseline-synth-48k.toml` was re-blessed.
 
 - **Task 1 — noise-gate sidechain band-pass (120 Hz–4.5 kHz).** The gate's
-  *detector* is band-limited; the audio path is untouched. No bundled preset
-  enables the gate, so no baseline trace changed from this task alone.
+  *detector* is band-limited; the audio path is untouched. **All five bundled
+  presets enable the gate**, and the sidechain HP moves the low-band LTAS:
+  measured at Task 1 alone, 57 bands moved >0.05 dB (4 >0.2 dB), max −1.03 dB at
+  `acdc_back_in_black` 88 Hz. The 120 Hz corner costs **−7.4 dB of detector level
+  at the 82.4 Hz low-E fundamental** (−1.08 dB at 164.8 Hz, −0.02 dB at 440 Hz),
+  so a fundamental-only low E needs ~1.4× the source amplitude to hold the gate
+  open where it used to need 0.75×. This is the accepted cost of rejecting
+  50/60 Hz hum (−15.3 dB at 50 Hz, −0.02 dB at 440 Hz); a harmonically rich
+  plucked note still opens, and the hysteresis test pins that detector level.
 - **Task 2 — compressor/wah subsonic sidechain HP + decoupled peak detector.**
   The compressor's detector is now high-passed at 60 Hz and its envelope has an
   instant peak attack (the attack ballistics live on the gain, not twice in
   series). A steady DC offset or subsonic handling thump no longer ducks a note.
-  This is the dominant baseline move: low-band LTAS shifts of up to ~2.3 dB
+  This is the larger part of the low-band move: LTAS shifts of up to ~2.3 dB
   (e.g. `pink_floyd_comfortably_numb_solo_2` 70 Hz −4.36 vs −6.41,
   `pink_floyd_time_solo` 70 Hz +2.30); the presets switch the compressor in and
-  it no longer reacts to energy below the guitar band.
+  it no longer reacts to energy below the guitar band. Task 1's gate sidechain
+  contributes the remaining ~1 dB at 88 Hz.
 - **Task 3 — RAT ADAA1 + live-knob smoothers.** First-order antiderivative
   anti-aliasing on the RAT's silicon clip removes alias fold-back (`centroid`
   moved ~1% on `pink_floyd_comfortably_numb_solo_2`); `SmoothedGain` on
   Fuzz/MetalCore/TS808 snaps on the first control value, so static preset
   renders are bit-identical.
 
-All sanity bounds hold (`sample_peak <= 1.0`, `dc_ratio <= 0.02`, finite); the
-`--check` run reports zero violations after re-blessing.
+The combined Task 1–3 drift was re-blessed at the end of Task 3. All sanity
+bounds hold (`sample_peak <= 1.0`, `dc_ratio <= 0.02`, finite); the `--check`
+run reports zero violations after re-blessing.
 
 ### 2026-11-30 Task 4 — live tube bias detectors
 
@@ -2827,6 +2836,31 @@ is clean after re-blessing.
 Tweed's fixed output trim moved `1.7853 → 1.8217` to restore the per-model
 loudness target (`amps_are_loudness_matched`, mid-band rms back to 0.0650).
 
+**Tonal consequence / pending listening:** with a live grid-block, a **sustained**
+hard tone at gain 0.3 loses even-harmonic proportion — Marshall `h2/h1` goes
+0.0141 → 0.0024 (soft 0.0010), while **absolute** h2 still grows 11.1×. The
+physical reading is that grid conduction's operating-point shift is largely
+stripped by the 300 Hz inter-stage HP, leaving a more odd-harmonic steady state;
+a real plucked note is a transient, not a sustained sine. `tube_amps_are_touch_sensitive`
+was recalibrated to an absolute-h2 floor (0.0008) plus a relaxed ratio floor
+(0.002), both pinned by measurement, not to the old value. Listen to Marshall /
+Plexi sustained high-gain tones before treating this as final.
+
+### 2026-11-30 Task 5 — OutputTransformer fused into the PowerOs 8× loop
+
+Each amp used to run the power stage through `PowerOs` (8× up → NFB-shaped clip →
+8× down) and then immediately run the signal through `OutputTransformer`, which
+owned a **second** `Oversampler8` (8× up → core sat/crossover → 8× down). The
+transformer shaper now runs as `process_subsample` inside `PowerOs`'s single 8×
+loop (Randall, which has no transformer, passes `None`): two 96-tap FIR passes
+and ~11.5 base-rate samples of group delay are removed per amp. `xfmr.reset()`
+clears only the LF-split filter on a model switch.
+
+No re-bless was needed: `--check` against the pre-Task-5 baseline passes. Note
+that "within tolerance" is not "unchanged" — the harness's LTAS bands stop at
+7.1 kHz, which is exactly where the removed FIRs differ most, so the change is
+under-measured above that band rather than proven identical.
+
 ### 2026-11-30 Task 6 — Rotary complementary crossover + Reverb tank low-cut
 
 The Rotary's 800 Hz band split used an LP + HP Butterworth pair. A 2nd-order
@@ -2847,5 +2881,9 @@ cabinet, while `CabModel::speaker_load()` already declares each speaker's real
 `(fs, q)` (Fender 76 Hz, Vox 80 Hz, Wem 88 Hz, Greenback 92 Hz, Tweed 96 Hz,
 Mesa 100 Hz, Supro 110 Hz). `CabBank::new` now calls `set_resonance` on each of
 the eight built-in cabs with its own speaker's values; `set_lowpass` preserves
-filter state, and the two-cab crossfade on a cab switch is unchanged. No baseline
-re-bless was needed — `--check` still passes.
+filter state. A behavioural test (`speaker_drive_resonance_changes_the_low_end`)
+pins that the retune actually changes the excursion path; the effect is **subtle**
+— measured ≤0.2 dB on a 4×12 at 1.0 drive and ≤0.003 dB on every preset LTAS band
+— because `disp_lp` only feeds the motor-droop and sub-sample Doppler terms. No
+baseline re-bless was needed. External IRs still use the generic 100 Hz/0.9
+speaker drive.
