@@ -223,7 +223,7 @@ impl Mesa {
         // The divider runs per oversampled sample inside the loop, so its only
         // delay is one high-rate sample rather than the FIR's ~11 base samples.
         self.os_power
-            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, |u| {
+            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, Some(&mut self.xfmr), |u| {
                 TubeClip::PUSH_PULL.shape(u * drive_up) * rail * 0.9964
             })
     }
@@ -240,6 +240,7 @@ impl Amplifier for Mesa {
     fn reset_switch_state(&mut self) {
         self.os.reset();
         self.os_power.reset();
+        self.xfmr.reset();
         self.pf_out = 0.0;
     }
 
@@ -313,7 +314,6 @@ impl Amplifier for Mesa {
         let drive = (master / MASTER_DRIVE_REF).clamp(0.0, 2.0);
         let x = self.power_amp(x * drive, presence);
         // Output transformer: low-frequency core saturation + push-pull crossover.
-        let x = self.xfmr.process(x);
         let x = self.speaker.process(x, self.envelope);
         // Second subsonic stage after the asymmetric clipper, which regenerates a
         // low difference-tone "fart" from the chord's intervals.

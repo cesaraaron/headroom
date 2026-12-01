@@ -155,7 +155,7 @@ impl Supro {
         // The divider runs per oversampled sample inside the loop, so its only
         // delay is one high-rate sample rather than the FIR's ~11 base samples.
         self.os_power
-            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, |u| {
+            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, Some(&mut self.xfmr), |u| {
                 TubeClip::PUSH_PULL.shape(u * drive_up) * rail * 0.6794
             })
     }
@@ -172,6 +172,7 @@ impl Amplifier for Supro {
     fn reset_switch_state(&mut self) {
         self.os.reset();
         self.os_power.reset();
+        self.xfmr.reset();
         self.pf_out = 0.0;
     }
 
@@ -215,7 +216,6 @@ impl Amplifier for Supro {
         // No master pot on the Supro; the divider is fixed and the tone pot feeds the
         // loop's high-frequency bleed (neutral at centre).
         let x = self.power_amp(x, tone);
-        let x = self.xfmr.process(x);
         let x = self.speaker.process(x, self.envelope);
         let x = self.out_hp.process(x);
 

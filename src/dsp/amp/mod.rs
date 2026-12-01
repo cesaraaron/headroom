@@ -454,11 +454,14 @@ impl DynamicPresence {
 /// the signal off at the zero crossing leaves a small amount of crossover content
 /// that adds odd-harmonic complexity and "bite" without an audible hard kink.
 pub(crate) struct OutputTransformer {
-    /// The crossover is a sharp nonlinearity at the zero crossing, so it runs at
-    /// 8× like the power stage: at base rate its odd harmonics folded back into
-    /// the audio band.
+    /// Base-rate convenience oversampler used by the isolated unit tests only.
+    /// The production path runs [`process_subsample`](Self::process_subsample)
+    /// inside [`PowerOs`]'s single 8× loop, so there is no second up/down-sampler.
+    #[cfg(test)]
     os: crate::dsp::oversample::Oversampler8,
     lf: crate::dsp::effects::OnePoleLp,
+    lf_corner: f32,
+    sr: f32,
     drive: f32,
     xover: f32,
 }
@@ -469,35 +472,56 @@ impl OutputTransformer {
     /// `xover` the depth of the class-AB crossover content.
     pub fn new(sr: f32, lf_corner: f32, drive: f32, xover: f32) -> Self {
         let mut lf = crate::dsp::effects::OnePoleLp::new();
-        // Clocked at 8× inside `process`, so design the split there.
+        // Clocked at 8× inside the power stage, so design the split there.
         lf.set_cutoff(lf_corner, sr * POWER_OS_RATE);
         Self {
+            #[cfg(test)]
             os: crate::dsp::oversample::Oversampler8::new(sr),
             lf,
+            lf_corner,
+            sr,
             drive,
             xover,
         }
     }
 
+    /// Clear the LF-split filter state (model switch / stream restart).
+    pub fn reset(&mut self) {
+        self.lf = crate::dsp::effects::OnePoleLp::new();
+        self.lf.set_cutoff(self.lf_corner, self.sr * POWER_OS_RATE);
+    }
+
+    /// One high-rate sample of the transformer shaper. Called from inside
+    /// [`PowerOs::shape_closed_loop`]'s 8× loop, so no oversampling happens here.
     #[inline]
+    pub fn process_subsample(&mut self, u: f32) -> f32 {
+        // First-order complementary split: `low + high` is exactly `u` at every
+        // frequency, so the saturating path does not leave an out-of-phase
+        // residue at the corner the way the 2nd-order split did.
+        let low = self.lf.process(u);
+        let high = u - low;
+        // Core saturation acts on the lows only; normalised so small-signal
+        // gain is unity and only larger flux compresses.
+        let y = (low * self.drive).tanh() / self.drive + high;
+        // A touch of crossover: gain dips slightly through the zero-crossing
+        // handoff and vanishes for larger swings.
+        y - self.xover * y * (-(y * y) * 25.0).exp()
+    }
+
+    /// Base-rate convenience wrapper for the isolated unit tests.
+    #[cfg(test)]
     pub fn process(&mut self, x: f32) -> f32 {
         let Self {
             os,
             lf,
             drive,
             xover,
+            ..
         } = self;
         os.process(x, |u| {
-            // First-order complementary split: `low + high` is exactly `u` at every
-            // frequency, so the saturating path does not leave an out-of-phase
-            // residue at the corner the way the 2nd-order split did.
             let low = lf.process(u);
             let high = u - low;
-            // Core saturation acts on the lows only; normalised so small-signal
-            // gain is unity and only larger flux compresses.
             let y = (low * *drive).tanh() / *drive + high;
-            // A touch of crossover: gain dips slightly through the zero-crossing
-            // handoff and vanishes for larger swings.
             y - *xover * y * (-(y * y) * 25.0).exp()
         })
     }
@@ -780,7 +804,7 @@ pub(crate) fn split_gain3(
 ///
 /// ```text
 /// let (drive_up, rail) = sagged_rail(supply, 2.2);
-/// os_power.shape_closed_loop(x, &mut nfb, presence, &mut pf_out, |u| {
+/// os_power.shape_closed_loop(x, &mut nfb, presence, &mut pf_out, Some(&mut xfmr), |u| {
 ///     clip(u * drive_up) * rail * 0.62
 /// })
 /// ```
@@ -999,15 +1023,27 @@ impl PowerOs {
         nfb: &mut GlobalNfb,
         presence: f32,
         pf_out: &mut f32,
+        xfmr: Option<&mut OutputTransformer>,
         mut f: F,
     ) -> f32 {
         let up = self.os.upsample(x);
         let mut down = [0.0f32; 8];
         let mut prev = *pf_out;
-        for (o, &u) in down.iter_mut().zip(up.iter()) {
-            let y = f(u - nfb.feedback(prev, presence));
-            *o = y;
-            prev = y;
+        match xfmr {
+            Some(xfmr) => {
+                for (o, &u) in down.iter_mut().zip(up.iter()) {
+                    let y = f(u - nfb.feedback(prev, presence));
+                    prev = y;
+                    *o = xfmr.process_subsample(y);
+                }
+            }
+            None => {
+                for (o, &u) in down.iter_mut().zip(up.iter()) {
+                    let y = f(u - nfb.feedback(prev, presence));
+                    *o = y;
+                    prev = y;
+                }
+            }
         }
         *pf_out = prev;
         self.os.downsample(down)
@@ -2317,6 +2353,35 @@ mod tests {
         );
     }
 
+    /// OutputTransformer fused into PowerOs must add zero extra group-delay
+    /// latency beyond PowerOs itself (11 samples), whereas running a separate
+    /// Oversampler8 inside OutputTransformer doubled the power-section delay
+    /// to 22+ samples.
+    #[test]
+    fn fused_power_and_transformer_stage_has_single_oversampler_latency() {
+        let sr = 48_000.0;
+        let mut os_power = PowerOs::new(sr);
+        let mut nfb = GlobalNfb::new(sr, 0.0, 200.0);
+        let mut pf_out = 0.0f32;
+        let mut xfmr = OutputTransformer::new(sr, 150.0, 1.0, 0.0);
+
+        let mut peak_idx = 0usize;
+        let mut peak_val = 0.0f32;
+        for i in 0..64 {
+            let x = if i == 0 { 0.5 } else { 0.0 };
+            let y =
+                os_power.shape_closed_loop(x, &mut nfb, 0.5, &mut pf_out, Some(&mut xfmr), |u| u);
+            if y.abs() > peak_val {
+                peak_val = y.abs();
+                peak_idx = i;
+            }
+        }
+        assert!(
+            peak_idx <= 12,
+            "power + xfmr impulse peak landed at sample {peak_idx} (expected <= 12 for single 8x OS)"
+        );
+    }
+
     // — Output transformer (LF core saturation + crossover) ————————————————————
 
     /// The transformer must compress the *lows* (high core flux) while leaving the
@@ -2587,9 +2652,9 @@ mod tests {
             let n = 48_000usize;
             for i in 0..n {
                 let x = (2.0 * PI * freq * i as f32 / sr).sin();
-                let y_open = os_open.shape_closed_loop(x, &mut open_nfb, 0.5, &mut pf_open, |u| u);
+                let y_open = os_open.shape_closed_loop(x, &mut open_nfb, 0.5, &mut pf_open, None, |u| u);
                 let y_closed =
-                    os_closed.shape_closed_loop(x, &mut closed_nfb, 0.5, &mut pf_closed, |u| u);
+                    os_closed.shape_closed_loop(x, &mut closed_nfb, 0.5, &mut pf_closed, None, |u| u);
                 if i >= n / 2 {
                     e_open += f64::from(y_open * y_open);
                     e_closed += f64::from(y_closed * y_closed);

@@ -281,6 +281,7 @@ impl Amplifier for Randall {
             &mut self.nfb,
             presence,
             &mut self.pf_out,
+            None,
             |u| (u * 1.85).tanh() * 0.5997 * supply,
         );
         let x = out;

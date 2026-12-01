@@ -202,7 +202,7 @@ impl Plexi {
         // The divider runs per oversampled sample inside the loop, so its only
         // delay is one high-rate sample rather than the FIR's ~11 base samples.
         self.os_power
-            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, |u| {
+            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, Some(&mut self.xfmr), |u| {
                 TubeClip::PUSH_PULL.shape(u * drive_up) * rail * 0.7545
             })
     }
@@ -219,6 +219,7 @@ impl Amplifier for Plexi {
     fn reset_switch_state(&mut self) {
         self.os.reset();
         self.os_power.reset();
+        self.xfmr.reset();
         self.pf_out = 0.0;
     }
 
@@ -269,7 +270,6 @@ impl Amplifier for Plexi {
         // The Plexi has no master pot; the divider is fixed and presence bleeds the
         // top out of the loop path.
         let x = self.power_amp(x, presence);
-        let x = self.xfmr.process(x);
         let x = self.speaker.process(x, self.envelope);
         let x = self.presence.process(x, self.envelope);
         let x = self.out_hp.process(x);

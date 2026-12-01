@@ -177,7 +177,7 @@ impl Fender {
         // The divider runs per oversampled sample inside the loop, so its only
         // delay is one high-rate sample rather than the FIR's ~11 base samples.
         self.os_power
-            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, |u| {
+            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, Some(&mut self.xfmr), |u| {
                 TubeClip::PUSH_PULL.shape(u * drive_up) * rail * 0.7554
             })
     }
@@ -194,6 +194,7 @@ impl Amplifier for Fender {
     fn reset_switch_state(&mut self) {
         self.os.reset();
         self.os_power.reset();
+        self.xfmr.reset();
         self.pf_out = 0.0;
         self.spring.clear();
     }
@@ -254,7 +255,6 @@ impl Amplifier for Fender {
         // gain (above), and `treble` feeds the loop's high-frequency bleed. The bleed
         // is neutral at centre, so the tone stack's nominal behaviour is unchanged.
         let x = self.power_amp(x, treble);
-        let x = self.xfmr.process(x);
         let x = self.speaker.process(x, self.envelope);
         let x = self.out_hp.process(x);
 

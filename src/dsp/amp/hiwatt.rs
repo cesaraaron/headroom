@@ -224,7 +224,7 @@ impl Hiwatt {
         // The divider runs per oversampled sample inside the loop, so its only
         // delay is one high-rate sample rather than the FIR's ~11 base samples.
         self.os_power
-            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, |u| {
+            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, Some(&mut self.xfmr), |u| {
                 TubeClip::PUSH_PULL.shape(u * drive_up) * rail * 0.8849
             })
     }
@@ -241,6 +241,7 @@ impl Amplifier for Hiwatt {
     fn reset_switch_state(&mut self) {
         self.os.reset();
         self.os_power.reset();
+        self.xfmr.reset();
         self.pf_out = 0.0;
     }
 
@@ -310,7 +311,6 @@ impl Amplifier for Hiwatt {
         let drive = (master / MASTER_DRIVE_REF).clamp(0.0, 2.0);
         let x = self.power_amp(x * drive, presence);
         // Output transformer: low-frequency core saturation + push-pull crossover.
-        let x = self.xfmr.process(x);
 
         // Speaker impedance interaction — dynamic low-end bloom driven by sag.
         let x = self.speaker.process(x, self.envelope);
