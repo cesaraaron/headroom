@@ -1,4 +1,5 @@
 use super::{db_to_lin, param_changed};
+use crate::dsp::biquad::Biquad;
 
 /// Downward gate that mutes the signal once it drops below the threshold —
 /// silences amp hiss and hum between notes without chopping sustain.
@@ -32,6 +33,12 @@ pub struct NoiseGate {
     /// Whether the gate is currently in the open state (with the 6 dB lower
     /// close threshold), so a note decaying through the band stays open.
     is_open: bool,
+    /// Sidechain band-pass on the *detector* only — 120 Hz high-pass rejects
+    /// 50/60 Hz mains hum and subsonic handling thump, the 4.5 kHz low-pass
+    /// rejects ultrasonic interface noise. The audio path is untouched, so the
+    /// guitar's low E fundamental is never cut.
+    sc_hp: Biquad,
+    sc_lp: Biquad,
 }
 
 /// Release knob travel → hold time. The 10 ms floor keeps a low setting from
@@ -85,12 +92,17 @@ impl NoiseGate {
             last_release: -1.0,
             threshold_lin: 1.0,
             is_open: false,
+            sc_hp: Biquad::highpass(sr, 120.0, 0.707),
+            sc_lp: Biquad::lowpass(sr, 4_500.0, 0.707),
         }
     }
 
     #[inline]
     pub fn process(&mut self, sample: f32, threshold: f32, release: f32) -> f32 {
-        let abs = sample.abs();
+        // Detector feed is band-limited: hum, DC and ultrasonic hash never reach
+        // the envelope follower, so they cannot hold the gate open or bias it.
+        let sc = self.sc_lp.process(self.sc_hp.process(sample));
+        let abs = sc.abs();
         let coeff = if abs > self.envelope {
             self.attack_coeff
         } else {
@@ -349,22 +361,67 @@ mod tests {
         );
     }
 
+    /// Sidechain band-pass filtering: a 50 Hz mains hum and a 440 Hz guitar note
+    /// at the exact same amplitude must not drive the detector equally. The
+    /// 120 Hz–4.5 kHz sidechain filter attenuates 50 Hz hum so the gate can
+    /// stay closed on hum while opening on a guitar note of the same level.
+    #[test]
+    fn sidechain_rejects_mains_hum_and_dc_relative_to_guitar_band() {
+        let threshold = 0.50f32; // -40 dB => 0.01 linear
+        let amp = 0.012f32; // just above 0.01: opens on 440 Hz, rejected at 50 Hz / DC
+
+        let mut on_hum = NoiseGate::new(SR);
+        for n in 0..(SR as usize / 2) {
+            // 50 Hz hum + 0.05 DC offset
+            let x = 0.05 + (2.0 * PI * 50.0 * n as f32 / SR).sin() * amp;
+            on_hum.process(x, threshold, 0.2);
+        }
+        assert!(
+            on_hum.gain < 0.1,
+            "gate false-triggered on 50 Hz hum + DC: gain {}",
+            on_hum.gain
+        );
+
+        let mut on_note = NoiseGate::new(SR);
+        for n in 0..(SR as usize / 2) {
+            let x = (2.0 * PI * 440.0 * n as f32 / SR).sin() * amp;
+            on_note.process(x, threshold, 0.2);
+        }
+        assert!(
+            on_note.gain > 0.9,
+            "gate failed to open on 440 Hz note at same amplitude: gain {}",
+            on_note.gain
+        );
+    }
+
     /// Once a picked note opens the gate, 6 dB of hysteresis keeps it open
     /// while the note decays between `threshold_lin` and `0.5 * threshold_lin`,
     /// whereas a signal that never crossed the open threshold stays closed.
     /// A gate on the low E must not chatter on the detector's 2·f0 ripple.
+    ///
+    /// The detector sidechain is band-limited (120 Hz–4.5 kHz), so the probe is a
+    /// **real guitar low E**: the 82.4 Hz fundamental plus its 2nd/3rd harmonics,
+    /// which is what a band-limited detector actually sees. A pure 82.4 Hz sine
+    /// (no harmonics) is deliberately rejected by the sidechain — that is the
+    /// hum/subsonic behaviour the filter exists for — so it cannot stand in for
+    /// a plucked note here.
     #[test]
     fn hysteresis_keeps_decaying_sustain_open_6db_below_open_threshold() {
+        const F0: f32 = 82.41;
         let threshold = 0.5f32; // -40 dB => threshold_lin = 0.01
         let thresh_lin = db_to_lin((threshold - 1.0) * 80.0);
-        // Signal at 0.75 * thresh_lin (-2.5 dB below open threshold, above -6 dB close threshold).
-        let sustain_amp = thresh_lin * 0.75;
+        let low_e = |n: usize| {
+            let w = |k: f32| (2.0 * PI * F0 * k * n as f32 / SR).sin();
+            w(1.0) * 0.45 + w(2.0) * 0.35 + w(3.0) * 0.20
+        };
+        // Signal at ~0.75 * thresh_lin as seen by the band-limited detector
+        // (-2.5 dB below the open threshold, above the -6 dB close threshold).
+        let sustain_amp = thresh_lin * 1.4;
 
         // 1. From silence, a signal at `sustain_amp` must NOT open the gate.
         let mut from_closed = NoiseGate::new(SR);
         for n in 0..(SR as usize / 2) {
-            let x = (2.0 * PI * 82.41 * n as f32 / SR).sin() * sustain_amp;
-            from_closed.process(x, threshold, 0.0);
+            from_closed.process(low_e(n) * sustain_amp, threshold, 0.0);
         }
         assert!(
             from_closed.gain < 0.05,
@@ -376,12 +433,10 @@ mod tests {
         //    must keep the gate fully open long past the hold time.
         let mut from_open = NoiseGate::new(SR);
         for n in 0..(SR as usize / 10) {
-            let x = (2.0 * PI * 82.41 * n as f32 / SR).sin() * (thresh_lin * 4.0);
-            from_open.process(x, threshold, 0.0);
+            from_open.process(low_e(n) * (thresh_lin * 4.0), threshold, 0.0);
         }
         for n in 0..(SR as usize / 2) {
-            let x = (2.0 * PI * 82.41 * n as f32 / SR).sin() * sustain_amp;
-            from_open.process(x, threshold, 0.0);
+            from_open.process(low_e(n) * sustain_amp, threshold, 0.0);
         }
         assert!(
             from_open.gain > 0.95,
@@ -389,4 +444,5 @@ mod tests {
             from_open.gain
         );
     }
+
 }
