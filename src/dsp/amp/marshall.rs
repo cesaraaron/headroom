@@ -1,8 +1,7 @@
 use super::{
-    INSERTION_LOSS,
     AMP_MAX, AmpKnob, Amplifier, Bloom, BrightCap, Cached, CathodeBias, DynamicPresence, FrontEnd,
-    GlobalNfb, GridBlock, MASTER_DRIVE_REF, OutputTransformer, PowerOs, SpeakerLoad, SupplyRipple,
-    ToneCache, TubeClip, VoiceBalance, sagged_rail, split_gain,
+    GlobalNfb, GridBlock, INSERTION_LOSS, MASTER_DRIVE_REF, OutputTransformer, PowerOs,
+    SpeakerLoad, SupplyRipple, ToneCache, TubeClip, VoiceBalance, sagged_rail, split_gain,
 };
 use crate::dsp::biquad::Biquad;
 use crate::dsp::oversample::Oversampler8;
@@ -263,10 +262,14 @@ impl Marshall {
         let (drive_up, rail) = sagged_rail(supply, 2.2);
         // The divider runs per oversampled sample inside the loop, so its only
         // delay is one high-rate sample rather than the FIR's ~11 base samples.
-        self.os_power
-            .shape_closed_loop(x, &mut self.nfb, presence, &mut self.pf_out, Some(&mut self.xfmr), |u| {
-                TubeClip::PUSH_PULL.shape(u * drive_up) * rail * 0.7992
-            })
+        self.os_power.shape_closed_loop(
+            x,
+            &mut self.nfb,
+            presence,
+            &mut self.pf_out,
+            Some(&mut self.xfmr),
+            |u| TubeClip::PUSH_PULL.shape(u * drive_up) * rail * 0.7992,
+        )
     }
 }
 

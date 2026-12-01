@@ -71,7 +71,9 @@ impl Rat {
         let gain = self.drive.step();
 
         let adaa = &mut self.adaa;
-        let x = self.os.process(x, |u| adaa.process(u * gain, rat_clip, rat_clip_int));
+        let x = self
+            .os
+            .process(x, |u| adaa.process(u * gain, rat_clip, rat_clip_int));
 
         let x = self.fixed_lp.process(x);
         let x = self.filter.process(x);

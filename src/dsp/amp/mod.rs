@@ -2652,9 +2652,16 @@ mod tests {
             let n = 48_000usize;
             for i in 0..n {
                 let x = (2.0 * PI * freq * i as f32 / sr).sin();
-                let y_open = os_open.shape_closed_loop(x, &mut open_nfb, 0.5, &mut pf_open, None, |u| u);
-                let y_closed =
-                    os_closed.shape_closed_loop(x, &mut closed_nfb, 0.5, &mut pf_closed, None, |u| u);
+                let y_open =
+                    os_open.shape_closed_loop(x, &mut open_nfb, 0.5, &mut pf_open, None, |u| u);
+                let y_closed = os_closed.shape_closed_loop(
+                    x,
+                    &mut closed_nfb,
+                    0.5,
+                    &mut pf_closed,
+                    None,
+                    |u| u,
+                );
                 if i >= n / 2 {
                     e_open += f64::from(y_open * y_open);
                     e_closed += f64::from(y_closed * y_closed);

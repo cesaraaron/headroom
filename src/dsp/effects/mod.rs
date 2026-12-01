@@ -277,11 +277,7 @@ impl Adaa1 {
 #[inline]
 pub(super) fn int_hard_clip(x: f32) -> f32 {
     let ax = x.abs();
-    if ax <= 1.0 {
-        0.5 * x * x
-    } else {
-        ax - 0.5
-    }
+    if ax <= 1.0 { 0.5 * x * x } else { ax - 0.5 }
 }
 
 /// Antiderivative of `tanh`: `ln(cosh x)`, evaluated in the numerically stable

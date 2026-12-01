@@ -4,8 +4,8 @@
 //! → 4 series allpass filters. Comb filters provide the dense reflections; allpass
 //! filters diffuse them. The right channel's delay lines are offset by
 //! `STEREO_SPREAD` samples so the two channels decorrelate into a wide, deep tail.
-use crate::dsp::biquad::Biquad;
 use super::{SmoothedGain, param_changed};
+use crate::dsp::biquad::Biquad;
 
 const FIXED_GAIN: f32 = 0.015;
 const SCALE_WET: f32 = 3.0;
