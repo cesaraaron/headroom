@@ -1,4 +1,5 @@
 use super::{SmoothedGain, param_changed};
+use crate::dsp::biquad::Biquad;
 use std::f32::consts::PI;
 
 /// Auto-wah — a resonant bandpass whose peak is swept by an envelope follower, so
@@ -46,6 +47,10 @@ pub struct Wah {
     /// The cutoff actually handed to the SVF this sample (test diagnostic).
     #[cfg(test)]
     last_fc: f32,
+    /// Sidechain high-pass (45 Hz) on the envelope detector only, so raw DC
+    /// offset and subsonic thump do not park the auto-wah open. Audio path
+    /// untouched.
+    sc_hp: Biquad,
 }
 
 /// Lowest base peak frequency (FREQ at 0) — the heel-down position.
@@ -87,6 +92,7 @@ impl Wah {
             manual_hz: MAN_F_MIN,
             #[cfg(test)]
             last_fc: F_MIN,
+            sc_hp: Biquad::highpass(sr, 45.0, 0.707),
         }
     }
 
@@ -112,9 +118,11 @@ impl Wah {
         mode: f32,
         position: f32,
     ) -> f32 {
-        // Envelope follower: rectify, then smooth with fast-attack / slow-release so
-        // the peak tracks the pick transient and eases back down on the decay.
-        let rect = x.abs();
+        // Envelope follower: rectify the subsonic-filtered input, then smooth
+        // with fast-attack / slow-release so the peak tracks the pick transient
+        // and eases back down on the decay. The high-pass keeps a DC offset from
+        // holding the wah open during silence.
+        let rect = self.sc_hp.process(x).abs();
         let coeff = if rect > self.env { self.att } else { self.rel };
         self.env += coeff * (rect - self.env);
 
@@ -191,6 +199,20 @@ mod tests {
         assert!(
             hi > lo * 1.5,
             "auto-wah barely swept: {lo:.0} -> {hi:.0} Hz"
+        );
+    }
+
+    /// A DC offset on the raw input must not hold the auto-wah filter open.
+    #[test]
+    fn auto_wah_detector_ignores_dc_offset() {
+        let mut w = Wah::new(48_000.0);
+        for _ in 0..24_000 {
+            w.process(0.15, 0.0, 1.0, 0.5, 1.0, 0.0, 0.5);
+        }
+        assert!(
+            w.cutoff_hz() < F_MIN * 1.15,
+            "DC offset parked auto-wah open at {} Hz (expected near {F_MIN} Hz)",
+            w.cutoff_hz()
         );
     }
 

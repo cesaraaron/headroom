@@ -48,6 +48,11 @@ pub struct Compressor {
 
     /// Output makeup, smoothed. `level` spans 0–2×.
     level: SmoothedGain,
+
+    /// Sidechain high-pass (60 Hz) on the detector only. Strips ADC DC offset
+    /// and subsonic handling thump so they never duck the audible guitar note.
+    /// The audio path is untouched.
+    sc_hp: Biquad,
 }
 
 impl Compressor {
@@ -71,6 +76,7 @@ impl Compressor {
             cs2_tone: Biquad::high_shelf(sr, 3000.0, -1.5),
             // `level` 0.5 = unity, matching the default knob position.
             level: SmoothedGain::new(1.0, sr),
+            sc_hp: Biquad::highpass(sr, 60.0, 0.707),
         };
         c.set_sustain(0.0);
         c.set_voice(0.0);
@@ -139,10 +145,17 @@ impl Compressor {
             self.set_attack(attack);
         }
 
-        // Peak-follower detector: fast attack chases transients, slower release.
-        let a = x.abs();
-        let det_coeff = if a > self.env { self.atk } else { self.rel };
-        self.env = det_coeff * self.env + (1.0 - det_coeff) * a;
+        // Peak-follower detector on the band-limited sidechain: fast attack
+        // chases transients, slower release. The detector's attack is *instant*
+        // on the rising edge so `self.gain` below owns the attack ballistics —
+        // smoothing both `env` and `gain` with `self.atk` gave a 2nd-order,
+        // over-damped attack that let transients spike through.
+        let a = self.sc_hp.process(x).abs();
+        self.env = if a > self.env {
+            a
+        } else {
+            self.rel * self.env + (1.0 - self.rel) * a
+        };
 
         let target = self.target_gain();
 
@@ -300,6 +313,25 @@ mod tests {
         assert!(
             worst < 0.05 * 0.01,
             "zero-sustain compressor alters the waveform: worst deviation {worst:.6}"
+        );
+    }
+
+    /// Subsonic handling thump or DC offset on the raw input must not trigger
+    /// gain reduction on the compressor's sidechain detector.
+    #[test]
+    fn sidechain_ignores_dc_and_subsonic_rumble() {
+        let mut c = Compressor::new(48_000.0);
+        // The *leading edge* of a DC step is a real broadband transient that any
+        // causal DC blocker passes; give the 150 ms release time to settle and
+        // assert the steady state: a steady DC offset must not hold gain down.
+        for _ in 0..96_000 {
+            // +0.25 DC offset (-12 dBFS), well above the -30 dBFS threshold at sustain 0.4
+            c.process(0.25, 0.4, 0.3, 0.5, 0.0);
+        }
+        assert!(
+            c.gain > 0.95,
+            "DC offset triggered compressor gain reduction: gain {}",
+            c.gain
         );
     }
 
